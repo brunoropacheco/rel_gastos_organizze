@@ -32,3 +32,6 @@
 - Inefficient Connection Thrashing (creating new AsyncClient per message).
 - Redundant Function Reallocation (`cents_to_brl` inside format function).
 - Inadequate Test Coverage for edge cases (negative currency, alerts, HTTPStatusError branches).
+
+## Deferred from: code review (spec-pagina-limites-mensais.md)
+- Non-ASCII characters in `X-API-Key` header cause `secrets.compare_digest` in `src/app/core/security.py` to raise `TypeError` instead of `401 Unauthorized` — deferred, pre-existing from 1.2.

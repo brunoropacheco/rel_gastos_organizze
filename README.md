@@ -8,12 +8,14 @@ Ela:
 2. Sincroniza faturas e transações do Organizze via API e **deduplica** com as do webhook.
 3. Calcula o **burn rate** (gasto vs. limite por categoria e meta diária).
 4. Envia um resumo por mensagem (via [CallMeBot](https://www.callmebot.com/)) em horários agendados (cron).
+5. Disponibiliza uma **página web (`/limites`)** para configurar os limites mensais por categoria (com soma total atualizada em tempo real) e salvar no PostgreSQL.
 
 ## Arquitetura
 
 ```mermaid
 flowchart LR
     A[Apple Wallet / Atalhos] -->|POST + X-API-Key| B[FastAPI]
+    H[Navegador Web /limites] -->|GET / PUT + X-API-Key| B
     C[Cron no container] --> D[run_cron.py]
     D -->|API| E[Organizze]
     D --> F[(PostgreSQL)]
@@ -25,8 +27,8 @@ flowchart LR
 
 | Caminho | Descrição |
 |---|---|
-| `src/app/main.py` | Aplicação FastAPI (`/health` e rotas de webhook) |
-| `src/app/api/` | Rotas (`POST /api/webhooks/transactions`) |
+| `src/app/main.py` | Aplicação FastAPI (`/health`, `/limites` e rotas da API) |
+| `src/app/api/` | Rotas (`POST /api/webhooks/transactions`, `GET /limites`, `GET/PUT /api/limits`) |
 | `src/app/core/` | Configuração (`config.py`), segurança e utilitários (hash de deduplicação) |
 | `src/app/db/`, `models/`, `schemas/` | Sessão do banco, modelos SQLModel e schemas Pydantic |
 | `src/app/services/` | Sync com Organizze, reconciliação, cálculo de burn rate e notificações |
@@ -42,7 +44,7 @@ flowchart LR
 |---|---|---|
 | `DATABASE_URL` | Sim | URL do PostgreSQL. Prefixo `postgres://` é convertido automaticamente para `postgresql://`. |
 | `TOKEN_ORGANIZZE` | Sim | Token da API do Organizze (Configurações → Desenvolvedor/API). |
-| `WEBHOOK_API_KEY` | Sim | Chave inventada por você; exigida no header `X-API-Key` das chamadas ao webhook. |
+| `WEBHOOK_API_KEY` | Sim | Chave inventada por você; exigida no header `X-API-Key` das chamadas ao webhook e ao salvar limites na página `/limites`. |
 | `CALLMEBOT_USER` | Sim | Usuário/alias do CallMeBot usado para enviar a notificação. |
 | `PORT` | Não | Porta HTTP (o Railway define sozinho; padrão `8000`). |
 
@@ -64,6 +66,7 @@ Este é o setup usado em produção (branch `dev`). O Railway constrói a imagem
 
    Ou seja, **as migrações rodam automaticamente** a cada deploy.
 6. Valide: `curl https://<seu-dominio>.up.railway.app/health` → `{"status":"ok"}`.
+7. Para ajustar os limites mensais no Railway, acesse `https://<seu-dominio>.up.railway.app/limites` pelo navegador, edite os valores desejados (a soma total é recalculada em tempo real), informe sua `WEBHOOK_API_KEY` e clique em **Salvar Limites**.
 
 **Cron:** o `Dockerfile` instala o `cron` e agenda `python -m src.scripts.run_cron` (horários em UTC: `10:00` = 07:00 BRT, `00:00` = 21:00 BRT, e `13:22` = 10:22 BRT). O `entrypoint.sh` copia as variáveis de ambiente para `/etc/environment` para que o cron as enxergue, e os logs aparecem nos logs do serviço no Railway.
 
@@ -113,6 +116,7 @@ uvicorn src.app.main:app --reload
 ```
 
 - API: http://127.0.0.1:8000
+- Página de Limites Mensais: http://127.0.0.1:8000/limites
 - Swagger UI: http://127.0.0.1:8000/docs
 - Health check: http://127.0.0.1:8000/health
 
@@ -139,6 +143,27 @@ curl -X POST http://127.0.0.1:8000/api/webhooks/transactions \
 
 - `amount_cents`: valor em centavos (positivo; `1590` = R$ 15,90).
 - Retorna `201` com a transação. Chamadas repetidas com os mesmos dados não duplicam o registro.
+
+## Configurando Limites Mensais (`/limites`)
+
+A aplicação disponibiliza uma página web em **`GET /limites`** (localmente em `http://127.0.0.1:8000/limites` ou no Railway em `https://<seu-dominio>.up.railway.app/limites`):
+
+- Exibe as **17 categorias existentes** com os valores atuais em Reais (`R$`), carregados da tabela `Limits` do PostgreSQL (com fallback automático para `FALLBACK_LIMITS` caso alguma categoria ainda não tenha sido salva no banco).
+- Conforme você altera qualquer valor na tela, a **Soma Total Mensal** no rodapé é recalculada instantaneamente.
+- Para persistir as alterações no banco de dados, preencha o campo com a sua `WEBHOOK_API_KEY` e clique em **Salvar Limites**.
+
+Também é possível consultar ou atualizar os limites diretamente via API (valores em centavos):
+
+```sh
+# Consultar limites atuais e soma total
+curl http://127.0.0.1:8000/api/limits
+
+# Atualizar limites de uma ou mais categorias existentes
+curl -X PUT http://127.0.0.1:8000/api/limits \
+  -H "X-API-Key: $WEBHOOK_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"limits": {"casa": 280000, "viagem": 300000}}'
+```
 
 ## Regras de Negócio e Sincronização
 

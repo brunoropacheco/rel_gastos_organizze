@@ -2,7 +2,7 @@ import datetime
 import calendar
 from typing import Dict
 from sqlmodel.ext.asyncio.session import AsyncSession
-from sqlmodel import select, func
+from sqlmodel import select, func, Session
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from src.app.models.limit import CategoryLimit
 from src.app.models.transaction import Transaction
@@ -62,6 +62,73 @@ async def get_total_limits(session: AsyncSession) -> int:
     """Calcula o limite total somando os limites de todas as categorias."""
     limits = await get_monthly_limits(session)
     return sum((v or 0) for v in limits.values())
+
+
+def get_monthly_limits_sync(session: Session) -> Dict[str, int]:
+    """
+    Busca de forma síncrona os limites mensais das 17 categorias existentes,
+    mesclando os registros salvos na tabela CategoryLimit sobre o FALLBACK_LIMITS.
+
+    Args:
+        session (Session): Sessão síncrona ativa do banco de dados (SQLModel).
+
+    Returns:
+        Dict[str, int]: Dicionário mapeando as categorias existentes para valores em centavos.
+    """
+    merged_limits = FALLBACK_LIMITS.copy()
+    try:
+        limits = session.exec(select(CategoryLimit)).all()
+        if limits:
+            for limit in limits:
+                if limit.category in merged_limits:
+                    merged_limits[limit.category] = limit.limit_cents
+        return merged_limits
+    except SQLAlchemyError:
+        logger.exception("Erro ao buscar limites mensais (sync) no banco. Utilizando fallback padrão.")
+        return FALLBACK_LIMITS.copy()
+
+
+def upsert_monthly_limits_sync(session: Session, new_limits: Dict[str, int]) -> Dict[str, int]:
+    """
+    Atualiza ou insere (upsert) os limites mensais das categorias existentes no banco de dados.
+
+    Args:
+        session (Session): Sessão síncrona ativa do banco de dados (SQLModel).
+        new_limits (Dict[str, int]): Dicionário de categorias existentes para novos limites em centavos.
+
+    Returns:
+        Dict[str, int]: Dicionário completo atualizado de todas as 17 categorias em centavos.
+    """
+    try:
+        existing_records = session.exec(select(CategoryLimit)).all()
+        existing_by_cat = {rec.category: rec for rec in existing_records}
+
+        for category, limit_cents in new_limits.items():
+            if category not in FALLBACK_LIMITS:
+                raise ValueError(f"Categoria não permitida: {category}")
+            if isinstance(limit_cents, bool) or not isinstance(limit_cents, int) or limit_cents < 0 or limit_cents > 2147483647:
+                raise ValueError(f"O limite para '{category}' deve ser um inteiro entre 0 e 2147483647 centavos.")
+
+            if category in existing_by_cat:
+                record = existing_by_cat[category]
+                record.limit_cents = limit_cents
+                session.add(record)
+            else:
+                new_rec = CategoryLimit(category=category, limit_cents=limit_cents)
+                session.add(new_rec)
+                existing_by_cat[category] = new_rec
+
+        session.commit()
+    except SQLAlchemyError:
+        session.rollback()
+        logger.exception("Erro ao salvar limites mensais no banco de dados.")
+        raise
+
+    merged_limits = FALLBACK_LIMITS.copy()
+    for cat, rec in existing_by_cat.items():
+        if cat in merged_limits:
+            merged_limits[cat] = rec.limit_cents
+    return merged_limits
 
 async def get_current_month_spent(session: AsyncSession, reference_date: datetime.date = None) -> dict:
     """

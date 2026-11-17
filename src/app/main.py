@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from contextlib import asynccontextmanager
-from src.app.api import webhooks
+from src.app.api import webhooks, limits
 from src.app.db.session import init_db
 
 @asynccontextmanager
@@ -20,6 +20,7 @@ app = FastAPI(
 )
 
 app.include_router(webhooks.router)
+app.include_router(limits.router)
 
 @app.get("/health")
 def health_check():
