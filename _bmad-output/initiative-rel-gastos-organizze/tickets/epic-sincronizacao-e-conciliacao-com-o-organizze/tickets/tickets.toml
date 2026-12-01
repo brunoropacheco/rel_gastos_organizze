@@ -1,0 +1,23 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Sincronização com a API do Organizze"
+description = "Rotina sync_service consulta periodicamente as faturas dos cartões autorizados na API v2 do Organizze, filtrando exclusões, extraindo parcelas/invoice_date e tratando falhas com resiliência."
+verify = "Sync busca apenas cartões autorizados, descarta itens ignorados/débito automático de fatura, grava parcelas com invoice_date e loga falhas sem travar."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-1-sincronizacao-com-a-api-do-organizze"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Algoritmo de Conciliação e Deduplicação (Anti-Duplicidade)"
+description = "Comparação de transações vindas do Organizze contra registros do Webhook por assinatura/valor/data/similaridade de descrição, conciliando duplicatas e inserindo apenas gastos novos."
+verify = "Transação compatível com Webhook é atualizada como conciliada sem duplicar; transação exclusiva do Organizze é persistida como novo registro."
+covers = ["R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "2-2-algoritmo-de-conciliacao-e-deduplicacao-anti-duplicidade"

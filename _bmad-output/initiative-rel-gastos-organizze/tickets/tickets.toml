@@ -1,0 +1,27 @@
+[[epic]]
+id = 1
+slug = "epic-captura-instantanea-de-gastos"
+title = "Captura Instantânea de Gastos (O Shadow Hook)"
+description = "O usuário consegue registrar seus gastos instantaneamente pelo Apple Wallet para não perder o controle do dinheiro em tempo real."
+covers = ["R1", "R3", "R8"]
+
+[[epic]]
+id = 2
+slug = "epic-sincronizacao-e-conciliacao-com-o-organizze"
+title = "Sincronização e Conciliação com o Organizze"
+description = "O sistema integra de forma inteligente seus gastos instantâneos com a consolidação oficial no Organizze, garantindo que não haja duplicidade de valores nas suas finanças."
+covers = ["R2", "R4"]
+
+[[epic]]
+id = 3
+slug = "epic-inteligencia-financeira-e-relatorio-matinal"
+title = "Inteligência Financeira e Relatório Matinal (O Navigator)"
+description = "O usuário recebe diariamente no Telegram uma análise preditiva mostrando quanto ainda pode gastar por dia, garantindo o alcance das metas."
+covers = ["R5", "R6", "R7", "R9"]
+
+[[epic]]
+id = 4
+slug = "epic-implantacao-e-operacao-go-live"
+title = "Implantação e Operação (Go-Live)"
+description = "O sistema é colocado em produção no Railway, conectando o banco de dados, a API e o Atalho do iOS para uso no mundo real."
+covers = ["R10", "R11", "R12", "R13", "R14", "R15", "R16"]

@@ -1,0 +1,35 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Leitura de Metas e Limites"
+description = "Serviço intel_service lê os limites mensais por categoria da tabela Limits no PostgreSQL e aplica fallback de segurança quando não houver configuração."
+verify = "intel_service retorna limites configurados na tabela Limits e recorre ao fallback padrão para categorias ausentes."
+covers = ["R4"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-1-leitura-de-metas-e-limites"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Algoritmo de Inteligência (Burn-Rate e Projeção)"
+description = "Rotina processa transações do ciclo do dia 10 por invoice_date em valores absolutos, calcula Burn-Rate Velocity, projeta saldo final e define meta diária restante."
+verify = "Cálculo soma transações por invoice_date em valores absolutos, desconta gastos fixos e retorna meta diária e projeção do mês."
+covers = ["R1", "R2"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-2-algoritmo-de-inteligencia-burn-rate-e-projecao"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Gráfico Textual e Disparo via Telegram"
+description = "Serviço notify_service formata gráfico burn-down textual com contagem de parcelas/últimas parcelas e dispara via API CallMeBot sob TLS 1.2+ sem expor segredos em logs."
+verify = "Mensagem formatada com burn-down textual e resumo de parcelas é enviada via CallMeBot; falhas de rede não vazam credenciais."
+covers = ["R3"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "3-3-grafico-textual-e-disparo-via-telegram"
