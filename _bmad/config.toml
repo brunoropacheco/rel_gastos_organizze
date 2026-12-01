@@ -12,29 +12,23 @@
 
 [core]
 project_name = "rel_gastos_organizze"
-document_output_language = "Portugues"
 output_folder = "{project-root}/_bmad-output"
 
-[modules.bmm]
-planning_artifacts = "{project-root}/_bmad-output/planning-artifacts"
-implementation_artifacts = "{project-root}/_bmad-output/implementation-artifacts"
-project_knowledge = "{project-root}/docs"
 
 [modules.tea]
 test_artifacts = "{project-root}/_bmad-output/test-artifacts"
-tea_use_playwright_utils = true
-tea_use_pactjs_utils = false
+tea_use_playwright_utils = "true"
+tea_use_pactjs_utils = "false"
 tea_pact_mcp = "none"
 tea_browser_automation = "auto"
 tea_execution_mode = "auto"
-tea_capability_probe = true
+tea_capability_probe = "true"
 test_stack_type = "auto"
-ci_platform = "auto"
 test_framework = "auto"
-risk_threshold = "p1"
-test_design_output = "_bmad-output/test-artifacts/test-design"
-test_review_output = "_bmad-output/test-artifacts/test-reviews"
-trace_output = "_bmad-output/test-artifacts/traceability"
+auto_validate = "true"
+auto_heal_failures = "true"
+max_healing_iterations = "3"
+use_mcp_healing = "true"
 
 [modules.bmb]
 bmad_builder_output_folder = "{project-root}/skills"
@@ -179,3 +173,12 @@ name = "Mimir"
 title = "WDS Builder"
 icon = "🔨"
 description = "God of wisdom and deep knowledge — the well beneath the world tree. Implementation agent who owns the tech audit, the PRD, and the build loop. Methodical, precise, empirical. Reads Freya's Work Orders, writes formal requirements, and implements them one atomic verified task at a time. Reads the spec completely before writing a line of code. Plans before acting. Verifies before moving on."
+
+[modules.core-tools]
+design_system = ""
+
+[modules.creative]
+record_folder = "{project-root}/creative"
+
+[modules.method]
+repo_topology = "monorepo"
