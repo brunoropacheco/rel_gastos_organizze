@@ -413,7 +413,7 @@ class PluggyApiClient:
         Raises:
             PluggySpikeError: Em caso de erro de rede, status HTTP >= 400 ou JSON inválido.
         """
-        url = f"{self._config.base_url}{path}"
+        url = path if path.startswith(("http://", "https://")) else f"{self._config.base_url}{path}"
         headers: dict[str, str] = {"Accept": "application/json"}
         if authenticated:
             if not self._api_key:
@@ -527,31 +527,31 @@ class PluggyApiClient:
         self,
         account_id: str,
         date_from: str,
-        page_size: int = DEFAULT_PAGE_SIZE,
     ) -> list[dict[str, Any]]:
-        """Busca todas as páginas de `GET /transactions` para a conta na janela informada.
+        """Busca todas as páginas de `GET /v2/transactions` usando paginação por cursor (`next`).
+
+        O endpoint `/v2/transactions` não aceita `limit`, `pageSize` ou `page`; a API
+        retorna até 500 registros por página e fornece o cursor pronto em `next`.
 
         Args:
             account_id: Identificador da conta de crédito na Pluggy.
-            date_from: Data inicial no formato ISO `YYYY-MM-DD`.
-            page_size: Quantidade de registros solicitados por página.
+            date_from: Data inicial de referência (`YYYY-MM-DD`) para filtrar localmente
+                quando não há vínculo com fatura recente.
 
         Returns:
             Lista agregada de todas as transações retornadas em todas as páginas.
         """
         transactions: list[dict[str, Any]] = []
-        page = 1
-        while True:
-            payload = self._request_json(
-                "GET",
-                "/transactions",
-                params={
-                    "accountId": account_id,
-                    "from": date_from,
-                    "page": page,
-                    "pageSize": page_size,
-                },
-            )
+        next_path: str | None = "/v2/transactions"
+        params: dict[str, Any] | None = {
+            "accountId": account_id,
+        }
+        seen_cursors: set[str] = set()
+
+        while next_path:
+            payload = self._request_json("GET", next_path, params=params)
+            params = None  # Nas páginas seguintes, os parâmetros já vêm em `next`
+
             if isinstance(payload, list):
                 transactions.extend(item for item in payload if isinstance(item, dict))
                 break
@@ -563,12 +563,44 @@ class PluggyApiClient:
             if isinstance(results, list):
                 transactions.extend(item for item in results if isinstance(item, dict))
 
-            total_pages = payload.get("totalPages")
-            if not isinstance(total_pages, int) or total_pages <= 1 or page >= total_pages:
+            raw_next = payload.get("next")
+            if not isinstance(raw_next, str) or not raw_next.strip():
                 break
-            page += 1
 
-        return transactions
+            cursor_token = raw_next.strip()
+            if cursor_token in seen_cursors:
+                break
+            seen_cursors.add(cursor_token)
+
+            if cursor_token.startswith(("http://", "https://", "/")):
+                next_path = cursor_token
+            elif cursor_token.startswith("?"):
+                next_path = f"/v2/transactions{cursor_token}"
+            else:
+                next_path = "/v2/transactions"
+                params = {
+                    "accountId": account_id,
+                    "after": cursor_token,
+                }
+
+        if not date_from:
+            return transactions
+
+        # Mantém lançamentos dentro da janela `date_from`, além de qualquer lançamento
+        # PENDING ou com billId/parcela (pois parcelas antigas podem cair na fatura atual).
+        filtered: list[dict[str, Any]] = []
+        for tx in transactions:
+            tx_date = format_iso_date(tx.get("date"))
+            metadata = extract_credit_card_metadata(tx)
+            status = str(tx.get("status") or "").upper()
+            if (
+                (tx_date != "-" and tx_date >= date_from)
+                or status == "PENDING"
+                or metadata.get("billId")
+                or is_installment_transaction(tx)
+            ):
+                filtered.append(tx)
+        return filtered
 
 
 def select_credit_account(
