@@ -27,8 +27,8 @@ async def run_jobs():
     logger.info("Iniciando rotina CRON de 7h/21h...")
     run_migrations()
     
-    # 1. Run sync (Synchronous session for db, but awaits sync_transactions)
-    logger.info("Executando sincronizacao do Organizze...")
+    # 1. Run sync (Synchronous session for db, but awaits Pluggy sync)
+    logger.info("Executando sincronizacao do Meu Pluggy...")
     with Session(engine) as sync_session:
         await run_sync_and_reconcile(sync_session)
     logger.info("Sincronizacao finalizada.")

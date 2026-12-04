@@ -14,7 +14,7 @@ class TransactionResponse(BaseModel):
     description: str
     amount_cents: int
     date: datetime
-    source: Literal["webhook", "organizze"]
+    source: Literal["webhook", "pluggy", "pluggy_projected"]
     created_at: datetime
     
     model_config = {

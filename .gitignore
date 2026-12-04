@@ -170,3 +170,7 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 local.db
+
+# Planilhas financeiras locais (fora do Git)
+*.xls
+*.xlsx
