@@ -68,7 +68,7 @@ def format_telegram_message(stats: Dict[str, int]) -> str:
             
             c_pct = 0.0
             if c_limit > 0:
-                c_pct = min(1.0, max(0.0, abs(c_spent) / c_limit))
+                c_pct = min(1.0, max(0.0, c_spent / c_limit))
             c_filled = int(5 * c_pct)
             c_bar = "█" * c_filled + "░" * (5 - c_filled)
             

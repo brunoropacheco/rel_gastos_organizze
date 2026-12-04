@@ -20,15 +20,13 @@ COPY . .
 # Tornar o script de entrypoint executável
 RUN chmod +x /app/entrypoint.sh
 
-# Configurar o crontab
-# 0 10 = 7:00 BRT
-# 0 0 = 21:00 BRT
-# 22 13 = 10:22 BRT (Run teste imediato/agendado pelo usuario)
-RUN echo "0 10 * * * root cd /app && /usr/local/bin/python -m src.scripts.run_cron >> /var/log/cron.log 2>&1" > /etc/cron.d/organizze-cron \
-    && echo "0 0 * * * root cd /app && /usr/local/bin/python -m src.scripts.run_cron >> /var/log/cron.log 2>&1" >> /etc/cron.d/organizze-cron \
-    && echo "22 13 * * * root cd /app && /usr/local/bin/python -m src.scripts.run_cron >> /var/log/cron.log 2>&1" >> /etc/cron.d/organizze-cron \
-    && echo "" >> /etc/cron.d/organizze-cron \
-    && chmod 0644 /etc/cron.d/organizze-cron
+# Configurar o crontab (UTC)
+# 0 10 = 07:00 BRT
+# 0 1  = 22:00 BRT
+RUN echo "0 10 * * * root cd /app && /usr/local/bin/python -m src.scripts.run_cron >> /var/log/cron.log 2>&1" > /etc/cron.d/copiloto-cron \
+    && echo "0 1 * * * root cd /app && /usr/local/bin/python -m src.scripts.run_cron >> /var/log/cron.log 2>&1" >> /etc/cron.d/copiloto-cron \
+    && echo "" >> /etc/cron.d/copiloto-cron \
+    && chmod 0644 /etc/cron.d/copiloto-cron
 
 # Definir o entrypoint
 ENTRYPOINT ["/app/entrypoint.sh"]

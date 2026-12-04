@@ -783,6 +783,7 @@ async def run_sync_and_reconcile(
     *,
     client: Optional[PluggyClient] = None,
     reference_date: Optional[date] = None,
+    emit_summary_log: bool = True,
 ) -> PluggySyncSummary:
     """
     Sincroniza faturas e transações dos cartões Santander AA e Itaú Azul via API
@@ -793,6 +794,8 @@ async def run_sync_and_reconcile(
         session: Sessão síncrona ativa do SQLModel.
         client: Instância opcional de `PluggyClient` (útil para injeção em testes).
         reference_date: Data de referência opcional em BRT para cálculo do ciclo dia 10.
+        emit_summary_log: Quando `True`, registra `pluggy_sync_summary` ao encerrar a
+            varredura (`run_cron.py` usa `False` para emitir o log final único já com `telegram=`).
 
     Returns:
         Instância de `PluggySyncSummary` contendo status e contagens operacionais.
@@ -821,7 +824,8 @@ async def run_sync_and_reconcile(
             logger.error("Falha ao autenticar na API Meu Pluggy: %s", safe_msg)
             summary.status = "error"
             summary.cards_failed = [spec.card_key for spec in card_specs]
-            logger.error(summary.to_log_line())
+            if emit_summary_log:
+                logger.error(summary.to_log_line())
             return summary
 
         for spec in card_specs:
@@ -871,13 +875,16 @@ async def run_sync_and_reconcile(
 
         if summary.cards_processed == len(card_specs):
             summary.status = "ok"
-            logger.info(summary.to_log_line())
+            if emit_summary_log:
+                logger.info(summary.to_log_line())
         elif summary.cards_processed > 0:
             summary.status = "partial"
-            logger.error(summary.to_log_line())
+            if emit_summary_log:
+                logger.error(summary.to_log_line())
         else:
             summary.status = "error"
-            logger.error(summary.to_log_line())
+            if emit_summary_log:
+                logger.error(summary.to_log_line())
 
         return summary
     finally:
