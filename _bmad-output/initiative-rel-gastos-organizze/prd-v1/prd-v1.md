@@ -3,42 +3,40 @@ type: prd
 title: PRD - Co-Piloto Financeiro Organizze
 status: draft
 created: 2026-06-13
-updated: 2026-06-13
-version: v1.0
+updated: 2026-12-03
+version: v1.1
 ---
 
 # PRD: Co-Piloto Financeiro Organizze
 
 ## 1. Visão Geral
-Este documento detalha os requisitos para o sistema de inteligência financeira pessoal que integra a API do Organizze com captura em tempo real via iOS e persistência em PostgreSQL. O objetivo é fornecer consciência situacional diária e preditiva sobre a saúde financeira.
+Este documento detalha os requisitos para o sistema de inteligência financeira pessoal em PostgreSQL que monitora faturas de cartões de crédito (originalmente via API do Organizze + Apple Wallet e, a partir do [Épico E05 — Migração para Meu Pluggy](../prd-epic-migracao-meu-pluggy/prd-epic-migracao-meu-pluggy.md), via API pessoal do **Meu Pluggy** com varredura 2x/dia e revisão manual mobile-first). O objetivo é fornecer consciência situacional diária e preditiva sobre a saúde financeira.
 
 ## 2. Objetivos e Sucesso
-*   **Consciência em Tempo Real:** Capturar gastos no momento em que ocorrem via Apple Wallet.
-*   **Inteligência Preditiva:** Projetar o fechamento do mês baseado na "velocidade" (burn-rate) atual.
-*   **Interatividade de Baixo Custo:** Utilizar Telegram (CallMeBot) para interface primária.
-*   **Métrica de Sucesso:** 100% dos gastos da Apple Wallet capturados e processados; Recebimento do relatório matinal até às 09:00.
-*   **Conciliação:** Os gastos da Apple Wallet vão aparecer na api do organizze depois. Precisa ser feita esta conciliação.
+*   **Consciência Diária (2x/dia):** Sincronizar faturas dos cartões Santander AA e Itaú Azul via Meu Pluggy às 07:00 e 22:00 BRT *(captura instantânea via Apple Wallet estacionada para épico futuro)*.
+*   **Inteligência Preditiva:** Projetar o fechamento do mês baseado na "velocidade" (burn-rate) atual, somando compras confirmadas + parcelas projetadas e abatendo estornos.
+*   **Interatividade de Baixo Custo:** Utilizar Telegram (CallMeBot) para entrega dos relatórios diários (07h e 22h BRT) e páginas web leves (`/limites` e revisão mobile-first de transações).
+*   **Métrica de Sucesso:** Precisão de fechamento contra os apps dos bancos (bandas em `E05-KR-1`), entrega consistente das varreduras 07h/22h BRT (`E05-KR-2`) e acurácia do de-para inicial de categorias (`E05-KR-3`).
 
 ## 3. Experiência do Usuário (User Journeys)
 
-### 3.1. O Gasto Instantâneo (Shadow Hook)
-*   **Protagonista:** Bruno realiza uma compra usando Apple Pay/Carteira.
-*   **Fluxo:** O iOS detecta a notificação -> Atalho do iOS extrai [Valor, Estabelecimento] -> Envia via HTTP POST para o servidor Python -> Python registra no Postgres e envia um "OK/Impacto" via Telegram.
+### 3.1. O Gasto Instantâneo (Shadow Hook — Estacionado no E05)
+*   **Status:** Temporariamente substituído pela varredura 2x/dia do Meu Pluggy ([E05-OQ-1](../prd-epic-migracao-meu-pluggy/prd-epic-migracao-meu-pluggy.md#open-questions)); previsto para reativação em épico futuro.
 
-### 3.2. O Relatório Matinal (The Navigator)
-*   **Fluxo:** Às 08:30, o servidor processa os gastos do mês -> Compara com os limites no Postgres -> Calcula a projeção de final de mês -> Envia um resumo no Telegram: "Bom dia! Você tem R$ X para gastar hoje para manter sua meta de aporte."
+### 3.2. O Relatório Diário 2x/dia (The Navigator) e Revisão Mobile-First
+*   **Fluxo:** Às 07:00 BRT e às 22:00 BRT, o servidor sincroniza as faturas dos cartões Santander AA e Itaú Azul via Meu Pluggy, calcula o burn-rate sobre as transações confirmadas (incluindo parcelas projetadas do Santander e estornos abatidos) e envia o resumo no Telegram sem alertas de pendências. Ao final do dia, Bruno revisa e confirma/reclassifica (ou ignora) os novos lançamentos em uma página web otimizada para celular.
 
 ## 4. Requisitos Funcionais (FRs)
 
 ### 4.1. Integração e Captura
-*   **FR-01:** O sistema deve expor um endpoint Webhook para receber dados de gastos do iOS.
-*   **FR-02:** O sistema deve sincronizar periodicamente com a API Organizze (v2) para validar gastos manuais ou futuras parcelas.
-*   **FR-03:** O sistema deve ler notificações da Apple Wallet via automação de "Atalhos" do iOS.
-*   **FR-04:** **Conciliação Automática:** O sistema deve identificar e "mesclar" gastos capturados via Webhook com os que aparecerem posteriormente na API do Organizze (evitando duplicidade), usando valor, data e similaridade de descrição.
+*   **FR-01:** *(Estacionado no E05)* O sistema expõe um endpoint Webhook para receber dados de gastos do iOS (isolado da soma Pluggy até futura reintegração).
+*   **FR-02:** *(Atualizado pelo E05)* O sistema deve sincronizar 2x/dia (07:00 e 22:00 BRT) com a API pessoal do **Meu Pluggy** (`/bills` e `/v2/transactions`) para os cartões Santander AA e Itaú Azul, removendo a integração descontinuada com a API do Organizze.
+*   **FR-03:** *(Estacionado no E05)* Leitura de notificações da Apple Wallet via automação de "Atalhos" do iOS — pausada enquanto a varredura 2x/dia do Pluggy substitui a captura.
+*   **FR-04:** *(Estacionado no E05)* **Conciliação Automática (Webhook vs. API):** Pausada para o Apple Wallet; substituída no E05 pela deduplicação por ID Pluggy, reconciliação de parcelas projetadas do Santander e gate de revisão manual mobile-first (`E05-FR-05` a `E05-FR-10`).
 
 ### 4.2. Inteligência de Gastos
 *   **FR-05:** Calcular o **Burn-Rate Velocity** (Média de gastos diários vs. Dias restantes).
-*   **FR-06:** Projetar o saldo final de mês considerando gastos fixos já lançados no Organizze.
+*   **FR-06:** Projetar o saldo final de mês considerando parcelas projetadas (Santander AA) e lançamentos confirmados da fatura atual.
 *   **FR-07:** Gerar o **Gráfico Burn-down Textual** para envio via Telegram.
 
 ### 4.3. Persistência e Configuração
@@ -50,13 +48,13 @@ Este documento detalha os requisitos para o sistema de inteligência financeira 
 *   **NFR-02 (Criptografia em Trânsito):** Toda comunicação (Webhook, APIs) deve obrigatoriamente utilizar HTTPS/TLS 1.2+ para proteger os dados contra interceptação.
 *   **NFR-03 (Autenticação do Webhook):** O endpoint de recepção de gastos deve exigir um Token de Autenticação (API Key) no Header, configurado via Atalhos do iOS.
 *   **NFR-04 (Conexões Seguras):** O banco de dados PostgreSQL deve utilizar conexões SSL obrigatórias para proteger os dados em trânsito.
-*   **NFR-05 (Proteção de Segredos):** Uso estrito de variáveis de ambiente para tokens (Organizze, Postgres, CallMeBot). Credenciais NUNCA devem aparecer em logs da aplicação.
+*   **NFR-05 (Proteção de Segredos):** Uso estrito de variáveis de ambiente para tokens (Meu Pluggy, Postgres, CallMeBot e API Key web/webhook). Credenciais NUNCA devem aparecer em logs da aplicação.
 *   **NFR-06 (Privacidade):** O sistema deve anonimizar ou omitir valores sensíveis em logs de depuração (debug logs).
 *   **NFR-07 (Backup e Recuperação):** O banco de dados deve possuir rotina de backup automático para evitar perda de dados históricos.
 
 ## 6. Riscos e Dependências
-*   **API Organizze:** Limites de rate-limit ou instabilidade.
-*   **iOS Shortcuts:** Mudanças no sistema operacional que possam quebrar a leitura de notificações da Carteira.
+*   **API Meu Pluggy / Open Finance:** Limites de rate-limit, instabilidade dos conectores bancários ou expiração periódica de consentimento Open Finance nos bancos.
+*   **iOS Shortcuts:** *(Estacionado no E05)* Mudanças no sistema operacional quando o fluxo Apple Wallet for reativado.
 *   **CallMeBot:** Dependência de serviço de terceiro gratuito para o Telegram.
 
 ## 7. Próximos Passos (Fases)
@@ -64,10 +62,10 @@ Este documento detalha os requisitos para o sistema de inteligência financeira 
 *   **Fase 2:** Implementação do Webhook e Integração Apple Wallet.
 *   **Fase 3:** Lógica de inteligência (Burn-rate) e Notificações Telegram.
 
-## 8. Regras de Negócio e Extração de Dados (Descobertas em Implementação)
-*   **Filtro Exclusivo de Cartões:** O sistema deve sincronizar SOMENTE lançamentos vindos das faturas dos cartões de crédito monitorados (ex: Itaú Azul e Santander AA). Operações de débito e conta corrente devem ser ignoradas no cálculo do Burn-Rate.
-*   **Estratégia Orientada a Faturas (Invoices):** As parcelas de cartão e transações movidas manualmente dentro do Organizze preservam sua "data de compra" original. Para garantir o enquadramento perfeito, o sistema DEVE extrair as despesas diretamente das **Faturas de Cartão de Crédito**, usando a `invoice_date` (data de vencimento da fatura) como base para os cálculos, não a data de compra.
-*   **Ciclo do Dia 10:** O ciclo financeiro fecha e inicia no dia 10. Consultas de orçamento se baseiam no mês de faturamento que esse dia 10 representa.
-*   **Valores Absolutos:** A API retorna despesas como valores negativos, mas toda a inteligência e projeção lida com valores absolutos.
-*   **Filtros de Exclusão:** Transações com `ignorar` no campo *notes* e descrições automáticas de débito de fatura (`deb._autom._de_fatura`) devem ser removidas da soma de orçamentos.
-*   **Limites de Categoria:** Existe um fallback interno (lista de limites em BRL para categorias como Alimentação, Casa, Viagem, etc.) caso o sistema principal de limites falhe ou não esteja disponível.
+## 8. Regras de Negócio e Extração de Dados (Atualizadas pelo E05 — Meu Pluggy)
+*   **Filtro Exclusivo de Cartões:** O sistema deve sincronizar SOMENTE lançamentos dos cartões de crédito monitorados (**Santander AA** final `7444` e **Itaú Azul** final `0185`) via Meu Pluggy. Operações de débito, PIX e conta corrente ficam fora do Burn-Rate.
+*   **Estratégia Orientada a Faturas e Regras por Banco:** A fatura atual e futuras são alocadas por `invoice_date` (fechamento do ciclo no dia 10). No **Santander AA**, parcelas recorrentes ausentes em `PENDING` são projetadas automaticamente a partir da última fatura fechada (herdando a categoria da parcela anterior e reconciliando sem duplicar no fechamento). No **Itaú Azul**, parcelas futuras em `PENDING` são alocadas por `billForecastDate` sem somar meses futuros no mês atual e sem projeção artificial.
+*   **Ciclo do Dia 10 e Cadência 2x/dia:** O ciclo financeiro fecha e inicia no dia 10. Varredura e envio do relatório no Telegram ocorrem às **07:00 BRT e 22:00 BRT**, sem alertas de pendências.
+*   **Sinais e Abatimento de Estornos:** Na API do Meu Pluggy, compras chegam positivas (`+`) e estornos/reembolsos reais chegam negativos (`-`). Estornos confirmados **abatem** o gasto da categoria e do total da fatura (podendo deixar o líquido da categoria negativo no mês).
+*   **Exclusões Automáticas e Gate de Revisão (Fim do `"ignorar"`):** O marcador manual `"ignorar"` do Organizze foi aposentado. Pagamentos de fatura (`PAGAMENTO DE FATURA` / `PAGAMENTO COM SALDO`) e registros fantasmas do Santander (`billForecastDate` iniciando em `"0001"` com `billPostDate` nulo) são descartados automaticamente na ingestão. Novos lançamentos entram com sugestão inicial do de-para estático no status `pendente` (fora do cálculo do Telegram) até Bruno confirmar, reclassificar entre as 17 categorias ou ignorar na página web mobile-first.
+*   **Limites de Categoria:** Mantidas as 17 categorias fixas com fallback interno em centavos e edição pela página `/limites`.

@@ -3,66 +3,82 @@ type: initiative
 title: "Co-Piloto Financeiro Organizze (rel_gastos_organizze)"
 sources:
   - _bmad-output/initiative-rel-gastos-organizze/prd-v1/prd-v1.md
+  - _bmad-output/initiative-rel-gastos-organizze/prd-epic-migracao-meu-pluggy/prd-epic-migracao-meu-pluggy.md
 companions:
   - _bmad-output/initiative-rel-gastos-organizze/architecture-rel-gastos-organizze/architecture-rel-gastos-organizze.md
   - _bmad-output/initiative-rel-gastos-organizze/product-brief/product-brief.md
+  - _bmad-output/initiative-rel-gastos-organizze/prototype-plan-meu-pluggy-api/prototype-plan-meu-pluggy-api.md
+  - _bmad-output/initiative-rel-gastos-organizze/ux-epic-migracao-meu-pluggy/ux-epic-migracao-meu-pluggy.md
+  - _bmad-output/initiative-rel-gastos-organizze/arch-epic-migracao-meu-pluggy/arch-epic-migracao-meu-pluggy.md
 after: []
-status: done
-risk: low
+status: in-progress
+risk: high
 ---
 
 # Co-Piloto Financeiro Organizze (rel_gastos_organizze)
 
 ## Description
 
-Sistema de inteligência financeira pessoal que integra a API v2 do Organizze com captura instantânea de gastos via Apple Wallet (Atalhos do iOS), persistência em PostgreSQL e notificações preditivas via Telegram (CallMeBot), oferecendo consciência situacional diária e projeção de fechamento mensal.
+Sistema de inteligência financeira pessoal em PostgreSQL que monitora faturas dos cartões Santander AA e Itaú Azul, calcula burn-rate mensal com projeção de fechamento e envia alertas via Telegram (CallMeBot), agora evoluindo no Épico 5 para substituir a API descontinuada do Organizze pela API pessoal do Meu Pluggy com varredura 2x/dia e revisão mobile-first.
 
 ## Outcome
 
-O usuário (Bruno) obtém visibilidade diária e preditiva sobre seus gastos de cartão de crédito sem duplicidades, com 100% dos gastos da Apple Wallet capturados e recebimento do relatório matinal até às 09:00 no Telegram.
+O usuário (Bruno) obtém visibilidade diária e preditiva sobre seus gastos de cartão de crédito sem duplicidades, com faturas sincronizadas 2x/dia via Meu Pluggy (07h e 22h BRT), estornos abatidos e revisão rápida de categorias no celular.
 
 ## Requirements
 
-- R1 (FR-01): O sistema deve expor um endpoint Webhook para receber dados de gastos do iOS.
-- R2 (FR-02): O sistema deve sincronizar periodicamente com a API Organizze (v2) para validar gastos manuais ou futuras parcelas.
-- R3 (FR-03): O sistema deve ler notificações da Apple Wallet via automação de "Atalhos" do iOS.
-- R4 (FR-04): Conciliação Automática: identificar e mesclar gastos capturados via Webhook com os que aparecerem posteriormente na API do Organizze (evitando duplicidade), usando valor, data e similaridade de descrição.
+- R1 (FR-01): O sistema deve expor um endpoint Webhook para receber dados de gastos do iOS *(estacionado no E05; registros `webhook` isolados do burn-rate até reintegração futura)*.
+- R2 (FR-02): O sistema deve sincronizar periodicamente com a API Organizze (v2) para validar gastos manuais ou futuras parcelas *(substituído integralmente pelo Meu Pluggy em R17 / E05)*.
+- R3 (FR-03): O sistema deve ler notificações da Apple Wallet via automação de "Atalhos" do iOS *(estacionado no E05)*.
+- R4 (FR-04): Conciliação Automática: identificar e mesclar gastos capturados via Webhook com os que aparecerem posteriormente na API do Organizze *(estacionada para Apple Wallet no E05; substituída pela deduplicação Pluggy e projeção/reconciliação em R17 / E05)*.
 - R5 (FR-05): Calcular o Burn-Rate Velocity (Média de gastos diários vs. Dias restantes).
-- R6 (FR-06): Projetar o saldo final de mês considerando gastos fixos já lançados no Organizze.
+- R6 (FR-06): Projetar o saldo final de mês considerando gastos fixos e parcelas projetadas.
 - R7 (FR-07): Gerar o Gráfico Burn-down Textual para envio via Telegram.
 - R8 (FR-08): Armazenar todas as transações em um banco de dados PostgreSQL.
 - R9 (FR-09): O sistema deve ler os limites de categoria diretamente de uma tabela de configuração no PostgreSQL.
 - R10 (NFR-01): O servidor Python deve estar disponível 24/7 rodando em Docker/Railway.
 - R11 (NFR-02): Toda comunicação (Webhook, APIs) deve obrigatoriamente utilizar HTTPS/TLS 1.2+.
-- R12 (NFR-03): O endpoint de recepção de gastos deve exigir um Token de Autenticação (API Key) no Header, configurado via Atalhos do iOS.
+- R12 (NFR-03): Endpoints protegidos devem exigir um Token de Autenticação (API Key) no Header.
 - R13 (NFR-04): O banco de dados PostgreSQL deve utilizar conexões SSL obrigatórias.
-- R14 (NFR-05): Uso estrito de variáveis de ambiente para tokens (Organizze, Postgres, CallMeBot); credenciais nunca devem aparecer em logs.
+- R14 (NFR-05): Uso estrito de variáveis de ambiente para tokens (Meu Pluggy, Postgres, CallMeBot, API Key); credenciais nunca devem aparecer em logs.
 - R15 (NFR-06): O sistema deve anonimizar ou omitir valores sensíveis em logs de depuração.
 - R16 (NFR-07): O banco de dados deve possuir rotina de backup automático para evitar perda de dados históricos.
+- R17 (E05 / prd-epic-migracao-meu-pluggy): Substituir integralmente a sincronização descontinuada do Organizze pela API pessoal do Meu Pluggy para Santander AA e Itaú Azul (fatura atual e futuras, 07h e 22h BRT), com regras de parcelas por banco, abatimento real de estornos em centavos, de-para estático para as 17 categorias fixas e página web mobile-first de revisão manual protegida por chave.
 
 ## Constraints
 
-- Filtro exclusivo de cartões de crédito monitorados (Itaú Azul e Santander AA); operações de débito/conta corrente ficam fora do Burn-Rate.
-- Extração orientada a faturas (`invoice_date` com fechamento do ciclo no dia 10) e cálculo em valores absolutos.
-- Exclusão de transações com `ignorar` em `notes` ou `deb._autom._de_fatura` na descrição.
-- Uso de FastAPI + SQLModel + PostgreSQL + Alembic em tabela consolidada `Transaction` e fallback interno de limites por categoria.
+- Cartões monitorados exclusivos: Santander AA (final `7444`) e Itaú Azul (final `0185`) via Meu Pluggy; operações de débito, PIX e conta corrente ficam fora do Burn-Rate.
+- Extração orientada a faturas (`invoice_date` com fechamento do ciclo no dia 10 em BRT `UTC-3`) e aritmética em centavos inteiros assinados (`+` compras, `-` estornos que abatem categoria e total).
+- Descarte automático de pagamentos de fatura e fantasmas `0001` na ingestão e gate de revisão manual mobile-first (`pendente` / `confirmada` / `ignorada`) com imutabilidade pós-revisão (aposentando o marcador manual `"ignorar"` do Organizze).
+- Uso de FastAPI + SQLModel + PostgreSQL (SSL obrigatório) + Alembic com as 17 categorias fixas de `FALLBACK_LIMITS` e sigilo estrito de credenciais (`NFR-05` / `E05-INV-1`).
 
 ## Done when
 
-- 100% dos gastos capturados via Apple Wallet são recebidos e persistidos no PostgreSQL via Webhook autenticado.
-- Sincronização periódica com a API v2 do Organizze concilia e deduplica transações sem duplicidades.
-- Relatório matinal com Burn-Rate Velocity, projeção mensal e gráfico burn-down textual é entregue diariamente via Telegram (CallMeBot).
-- Aplicação e banco PostgreSQL operam em produção no Railway com HTTPS/TLS 1.2+, SSL e rotinas CRON agendadas.
+- Epics 1–4 concluídos em produção no Railway com PostgreSQL SSL, HTTPS/TLS 1.2+, limites persistidos e entregas Telegram.
+- Épico 5 (Migração Organizze → Meu Pluggy) atinge as bandas-alvo 1 semana pós-go-live: precisão vs. apps dos bancos (`E05-KR-1`: ≤ R$ 1,00 / R$ 0,00), confiabilidade das varreduras 07h/22h BRT (`E05-KR-2`: ≥ 98% / 14 de 14 ciclos) e acurácia do de-para inicial (`E05-KR-3`: ≥ 70% confirmadas sem troca).
+- Integração Organizze completamente removida do código e das variáveis de ambiente de produção.
 
 ## Boundaries
 
-- Uso pessoal (conta única Organizze); sem suporte multiusuário.
-- Interface web inicial de limites foi tratada como entrega avulsa posterior no `backlog/`.
+- Uso pessoal (conta única do Bruno); sem suporte multiusuário, conta corrente, débito ou PIX.
+- Interface web inicial de `/limites` entregue em `backlog/` é evoluída no Épico 5 para compartilhar o shell mobile-first com `/revisao`.
+- Touch point: Webhook Apple Wallet (`/api/webhooks/transactions`) — mantido sem alteração destrutiva e isolado da soma Pluggy até reativação futura (`E05-OQ-1`); owner: epic-migracao-meu-pluggy.
+- Tracer path: Varredura agendada 07h/22h BRT no Meu Pluggy → persistência com projeção Santander / `billForecastDate` Itaú → revisão em lote no celular (`/revisao`) → cálculo de burn-rate assinado em BRT → envio limpo no Telegram.
 
 ## References
 
 - prd — _bmad-output/initiative-rel-gastos-organizze/prd-v1/prd-v1.md
+- prd — _bmad-output/initiative-rel-gastos-organizze/prd-epic-migracao-meu-pluggy/prd-epic-migracao-meu-pluggy.md
+- prototype — _bmad-output/initiative-rel-gastos-organizze/prototype-plan-meu-pluggy-api/prototype-plan-meu-pluggy-api.md
+- design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-migracao-meu-pluggy/ux-epic-migracao-meu-pluggy.md
+- architecture — _bmad-output/initiative-rel-gastos-organizze/arch-epic-migracao-meu-pluggy/arch-epic-migracao-meu-pluggy.md
 - architecture — _bmad-output/initiative-rel-gastos-organizze/architecture-rel-gastos-organizze/architecture-rel-gastos-organizze.md
 - product-brief — _bmad-output/initiative-rel-gastos-organizze/product-brief/product-brief.md
 - implementation-readiness — _bmad-output/initiative-rel-gastos-organizze/implementation-readiness-report-2026-06-23/implementation-readiness-report-2026-06-23.md
 - brainstorming — _bmad-output/initiative-rel-gastos-organizze/brainstorming-session-2026-06-07-10-00-00/brainstorming-session-2026-06-07-10-00-00.md
+
+## Notes
+
+- Decision: 2026-12-03 — Integrado `prd-v1.md` v1.1 (mantido como baseline ativo) e adotados os 4 artefatos finais do Épico 5 (`prototype-plan`, `prd-epic`, `ux-epic`, `arch-epic`); R1..R16 preservados sem renumeração para manter histórico dos Epics 1–4 concluídos. Pastas legadas v6 (`archive-v6`, `brainstorming-session-2026-06-07-10-00-00`, `implementation-readiness-report-2026-06-23`) permanecem apenas como histórico não adotado.
+- High-risk check: após 7 dias em produção do Épico 5, conferência manual do log `cycle_reconciliation` contra os apps Santander AA e Itaú Azul (`E05-KR-1`) e auditoria dos logs do Railway confirmando zero vazamento de credenciais e remoção efetiva de `TOKEN_ORGANIZZE`.
+- Parked: Reativação da captura Apple Wallet + conciliação com Pluggy (`E05-OQ-1`) e alerta proativo de expiração de consentimento Open Finance no Telegram (`E05-OQ-2`) estacionados para épico futuro por decisão do Bruno.

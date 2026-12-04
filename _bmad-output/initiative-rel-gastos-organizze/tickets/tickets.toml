@@ -25,3 +25,10 @@ slug = "epic-implantacao-e-operacao-go-live"
 title = "Implantação e Operação (Go-Live)"
 description = "O sistema é colocado em produção no Railway, conectando o banco de dados, a API e o Atalho do iOS para uso no mundo real."
 covers = ["R10", "R11", "R12", "R13", "R14", "R15", "R16"]
+
+[[epic]]
+id = 5
+slug = "epic-migracao-meu-pluggy"
+title = "Migração Organizze para Meu Pluggy"
+description = "O sistema substitui integralmente o Organizze pela API do Meu Pluggy nos cartões Santander AA e Itaú Azul com varredura 2x/dia (07h e 22h BRT), projeção/reconciliação de parcelas por banco, revisão mobile-first e abatimento real de estornos no Telegram."
+covers = ["R17"]
