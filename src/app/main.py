@@ -1,30 +1,61 @@
-from fastapi import FastAPI
 from contextlib import asynccontextmanager
-from src.app.api import webhooks, limits
-from src.app.db.session import init_db
+
+from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
+
+from src.app.api import limits, reviews, webhooks
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Lifespan events.
+    Gerencia eventos de inicialização e encerramento da aplicação FastAPI.
+
+    Args:
+        app: Instância da aplicação FastAPI.
+
+    Returns:
+        Context manager assíncrono de ciclo de vida.
     """
-    # A inicialização do banco agora é feita exclusivamente via Alembic
+    # A inicialização do banco é feita exclusivamente via Alembic.
     yield
-    # Lógica de encerramento, se necessário
+
 
 app = FastAPI(
-    title="rel_gastos_organizze",
-    description="A FastAPI backend for Organizze tracking and Apple Wallet webhook.",
-    version="0.1.0",
-    lifespan=lifespan
+    title="Co-Piloto Financeiro",
+    description="Backend FastAPI para ingestão via Meu Pluggy, revisão de gastos e controle de limites mensais.",
+    version="0.2.0",
+    lifespan=lifespan,
 )
 
 app.include_router(webhooks.router)
 app.include_router(limits.router)
+app.include_router(reviews.router)
+
+
+@app.get("/")
+def root_redirect() -> RedirectResponse:
+    """
+    Redireciona a rota raiz (`/`) para a tela principal de revisão (`/revisao`).
+
+    Args:
+        Nenhum.
+
+    Returns:
+        Resposta HTTP 307 apontando para `/revisao`.
+    """
+    return RedirectResponse(url="/revisao", status_code=307)
+
 
 @app.get("/health")
-def health_check():
+def health_check() -> dict[str, str]:
     """
     Endpoint de verificação de saúde da aplicação.
+
+    Args:
+        Nenhum.
+
+    Returns:
+        Dicionário indicando status operacional.
     """
     return {"status": "ok"}
