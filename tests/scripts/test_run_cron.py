@@ -135,6 +135,83 @@ async def test_run_jobs_preserves_db_and_logs_telegram_error_on_send_failure(
     sync_engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_run_hourly_sync_does_not_send_telegram_and_logs_summary(
+    tmp_path: Path, monkeypatch, caplog
+):
+    """
+    Garante que o job horário apenas sincroniza: não envia Telegram, registra
+    `hourly_sync_run pluggy_sync_summary ...` e não vaza credenciais.
+    """
+    caplog.set_level(logging.INFO)
+    sync_engine = _setup_sqlite_file(tmp_path, monkeypatch)
+
+    async def ok_sync(session, **kwargs):
+        return PluggySyncSummary(status="ok", cards_processed=2, inserted_pending=3)
+
+    async def forbidden_telegram(text: str) -> bool:
+        raise AssertionError("O job horário não deve enviar Telegram.")
+
+    monkeypatch.setattr(run_cron, "run_sync_and_reconcile", ok_sync)
+    monkeypatch.setattr(run_cron, "send_telegram_message", forbidden_telegram)
+
+    summary = await run_cron.run_hourly_sync()
+
+    assert summary.status == "ok"
+    assert "hourly_sync_run pluggy_sync_summary status=ok cards=2 inserted_pending=3" in caplog.text
+    assert "telegram=" not in caplog.text
+    assert "secret-pluggy-client" not in caplog.text
+    assert "secret-callmebot-user" not in caplog.text
+    sync_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_run_hourly_sync_handles_unexpected_failure_with_redaction(
+    tmp_path: Path, monkeypatch, caplog
+):
+    """Garante que falhas inesperadas no job horário são logadas sem segredos e não propagam."""
+    caplog.set_level(logging.INFO)
+    sync_engine = _setup_sqlite_file(tmp_path, monkeypatch)
+
+    async def failing_sync(session, **kwargs):
+        raise RuntimeError("boom secret-pluggy-client")
+
+    monkeypatch.setattr(run_cron, "run_sync_and_reconcile", failing_sync)
+
+    summary = await run_cron.run_hourly_sync()
+
+    assert summary.status == "error"
+    assert "hourly_sync_run pluggy_sync_summary status=error cards=0" in caplog.text
+    assert "secret-pluggy-client" not in caplog.text
+    sync_engine.dispose()
+
+
+def test_main_sync_only_flag_dispatches_hourly_job(monkeypatch):
+    """Garante que `--sync-only` executa o job horário e o padrão executa o ciclo completo."""
+    calls: list[str] = []
+
+    async def fake_hourly():
+        calls.append("hourly")
+        return PluggySyncSummary(status="ok", cards_processed=2)
+
+    async def fake_full():
+        calls.append("full")
+        return PluggySyncSummary(status="ok", cards_processed=2)
+
+    monkeypatch.setattr(run_cron, "run_hourly_sync", fake_hourly)
+    monkeypatch.setattr(run_cron, "run_jobs", fake_full)
+
+    assert run_cron.main(["--sync-only"]) == 0
+    assert run_cron.main([]) == 0
+    assert calls == ["hourly", "full"]
+
+
+def test_dockerfile_hourly_sync_cron_does_not_replace_07h_22h():
+    """Valida que o Dockerfile agenda a sincronização horária `--sync-only` além do ciclo 07h/22h."""
+    dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
+    assert "30 * * * * root cd /app && /usr/local/bin/python -m src.scripts.run_cron --sync-only" in dockerfile
+
+
 def test_dockerfile_cron_schedule_07h_22h_brt_and_entrypoint_env():
     """
     Valida no Dockerfile e entrypoint.sh:

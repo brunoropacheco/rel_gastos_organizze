@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import logging
 import subprocess
@@ -12,6 +13,7 @@ from src.app.db.session import engine
 from src.app.services.intel_service import calculate_burn_rate_velocity
 from src.app.services.notify_service import format_telegram_message, send_telegram_message
 from src.app.services.pluggy_client import extract_url_password, redact_secrets
+from src.app.services.report_service import build_async_db_url
 from src.app.services.sync_service import PluggySyncSummary, run_sync_and_reconcile
 
 logging.basicConfig(
@@ -49,11 +51,7 @@ def _build_async_db_url(sync_url: str) -> tuple[str, dict]:
     Returns:
         Tupla `(async_db_url, connect_args)`.
     """
-    async_db_url = sync_url.replace("postgresql://", "postgresql+asyncpg://")
-    connect_args = {"ssl": "require"} if "postgres" in async_db_url else {}
-    if "sqlite" in async_db_url:
-        async_db_url = "sqlite+aiosqlite:///" + sync_url.split("///")[-1]
-    return async_db_url, connect_args
+    return build_async_db_url(sync_url)
 
 
 async def run_jobs() -> PluggySyncSummary:
@@ -131,5 +129,74 @@ async def run_jobs() -> PluggySyncSummary:
     return sync_summary
 
 
-if __name__ == "__main__":
+async def run_hourly_sync() -> PluggySyncSummary:
+    """
+    Executa o ciclo horário leve: sincronização Meu Pluggy apenas (novas transações
+    entram como `pendente`), sem cálculo de burn-rate e SEM envio de Telegram. Registra
+    uma linha estruturada `hourly_sync_run pluggy_sync_summary ...` com apenas contagens
+    (sem credenciais nem valores individuais). O relatório do Telegram permanece
+    exclusivo do ciclo de 07h/22h BRT (`run_jobs`).
+
+    Args:
+        Nenhum.
+
+    Returns:
+        Resumo `PluggySyncSummary` da etapa de sincronização.
+    """
+    logger.info("Iniciando sincronização horária do Meu Pluggy (sem Telegram)...")
+
+    secrets = (
+        settings.pluggy_client_secret,
+        settings.webhook_api_key,
+        settings.callmebot_user,
+        extract_url_password(settings.database_url),
+    )
+
+    try:
+        with Session(engine) as sync_session:
+            sync_summary = await run_sync_and_reconcile(
+                sync_session,
+                emit_summary_log=False,
+            )
+    except Exception as exc:
+        safe_err = redact_secrets(str(exc), secrets)
+        logger.error("Erro inesperado na sincronização horária Meu Pluggy: %s", safe_err)
+        sync_summary = PluggySyncSummary(status="error", cards_processed=0)
+
+    line = f"hourly_sync_run {sync_summary.to_log_line()}"
+    if sync_summary.status == "ok":
+        logger.info(line)
+    else:
+        logger.error(line)
+    return sync_summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    """
+    Ponto de entrada da CLI. Sem argumentos executa o ciclo completo (07h/22h BRT);
+    com `--sync-only` executa apenas a sincronização horária sem Telegram.
+
+    Args:
+        argv: Lista opcional de argumentos (padrão: `sys.argv[1:]`).
+
+    Returns:
+        Código de saída do processo (`0` em sucesso; `1` quando a sincronização horária falha).
+    """
+    parser = argparse.ArgumentParser(description="Rotinas agendadas do Co-Piloto Financeiro.")
+    parser.add_argument(
+        "--sync-only",
+        action="store_true",
+        help="Executa somente a sincronização Meu Pluggy (job horário), sem Telegram.",
+    )
+    args = parser.parse_args(argv)
+
+    if args.sync_only:
+        summary = asyncio.run(run_hourly_sync())
+        return 0 if summary.status != "error" else 1
+
     asyncio.run(run_jobs())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
