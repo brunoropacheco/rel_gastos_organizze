@@ -3,7 +3,7 @@ title: 'Ingestão Pluggy por banco, corte do Organizze e parcelas automáticas'
 type: feature
 ticket: 1
 created: '2026-12-04'
-status: built
+status: done
 baseline_revision: 'd61c9ede2d253981695405ff1c8687ccfb10d3e6'
 route: oneshot
 route_source: pinned

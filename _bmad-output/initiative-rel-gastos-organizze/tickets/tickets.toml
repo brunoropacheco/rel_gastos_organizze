@@ -30,5 +30,5 @@ covers = ["R10", "R11", "R12", "R13", "R14", "R15", "R16"]
 id = 5
 slug = "epic-migracao-meu-pluggy"
 title = "Migração Organizze para Meu Pluggy"
-description = "O sistema substitui integralmente o Organizze pela API do Meu Pluggy nos cartões Santander AA e Itaú Azul com varredura 2x/dia (07h e 22h BRT), projeção/reconciliação de parcelas por banco, revisão mobile-first e abatimento real de estornos no Telegram."
+description = "O sistema substitui integralmente o Organizze pela API do Meu Pluggy nos cartões Santander AA e Itaú Azul com varredura horária silenciosa (:30), ciclos completos com Telegram 2x/dia (07h e 22h BRT), projeção/reconciliação de parcelas por banco, revisão mobile-first com disparo sob demanda no Telegram e abatimento real de estornos."
 covers = ["R17"]

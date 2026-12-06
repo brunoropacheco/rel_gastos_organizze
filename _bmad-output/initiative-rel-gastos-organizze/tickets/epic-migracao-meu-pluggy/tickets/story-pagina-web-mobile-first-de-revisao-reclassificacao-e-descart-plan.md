@@ -3,7 +3,7 @@ title: 'Página web mobile-first de revisão, reclassificação e descarte'
 type: feature
 ticket: 2
 created: '2026-12-04'
-status: built
+status: done
 baseline_revision: '61981684aca07f393b58614c34c4792d39f828c6'
 route: oneshot
 route_source: pinned

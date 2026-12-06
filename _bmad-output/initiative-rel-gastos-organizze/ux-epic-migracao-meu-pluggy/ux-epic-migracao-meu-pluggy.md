@@ -1,14 +1,16 @@
 ---
 title: "Epic UX Design — Páginas Mobile-First de Revisão de Categorias e Limites (E05)"
 template: ux-epic
-version: 1.0.0
+version: 1.1.0
 status: final
 created: "2026-12-03"
-updated: "2026-12-04"
+updated: "2026-12-06"
 sources:
   - _bmad-output/initiative-rel-gastos-organizze/prd-epic-migracao-meu-pluggy/prd-epic-migracao-meu-pluggy.md
   - _bmad-output/initiative-rel-gastos-organizze/prd-v1/prd-v1.md
   - src/app/api/limits.py
+  - src/app/api/web_shell.py
+  - src/app/api/reports.py
   - src/app/services/intel_service.py
 ---
 
@@ -28,8 +30,8 @@ sources:
 
 ## Context and inherited system
 
-- **Épico de origem:** [Epic PRD — Migração Organizze para Meu Pluggy](../prd-epic-migracao-meu-pluggy/prd-epic-migracao-meu-pluggy.md) — cobre normalização de sinais e estornos reais (`E05-FR-04`), de-para estático inicial (`E05-FR-06`), ciclo de vida e imutabilidade pós-revisão (`E05-FR-07`), revisão, reclassificação e descarte na página web (`E05-FR-09`), proteção de acesso na página de revisão (`E05-FR-10`) e jornada mobile-first (`E05-UJ-2`).
-- **UI existente analisada:** [limits.py](../../../src/app/api/limits.py) (`/limites`) — tema escuro slate (`#0F172A` / `#1E293B` / `#38BDF8`) com as 17 categorias fixas de [intel_service.py](../../../src/app/services/intel_service.py).
+- **Épico de origem:** [Epic PRD — Migração Organizze para Meu Pluggy](../prd-epic-migracao-meu-pluggy/prd-epic-migracao-meu-pluggy.md) (`v1.2.0`) — cobre normalização de sinais e estornos reais (`E05-FR-04`), de-para estático inicial (`E05-FR-06`), ciclo de vida e imutabilidade pós-revisão (`E05-FR-07`), revisão, reclassificação, descarte e relatório sob demanda na página web (`E05-FR-09`), proteção de acesso (`E05-FR-10`), cadência com varredura horária silenciosa + relatório sob demanda (`E05-FR-11`) e jornada mobile-first (`E05-UJ-2`).
+- **UI existente analisada e evoluída:** [limits.py](../../../src/app/api/limits.py) (`/limites`) — tema escuro slate (`#0F172A` / `#1E293B` / `#38BDF8`) com as 17 categorias fixas de [intel_service.py](../../../src/app/services/intel_service.py) — consolidado em [web_shell.py](../../../src/app/api/web_shell.py) e integrado ao disparo sob demanda em [reports.py](../../../src/app/api/reports.py) (PR #31).
 - **Sistema visual:** Como a iniciativa ainda não possuía `DESIGN.md`, este run cria o contrato de tokens em [DESIGN.md](./DESIGN.md) (evoluindo o tema escuro atual, sem referências a "Organizze") e o contrato completo de telas, fluxos e estados em [EXPERIENCE.md](./EXPERIENCE.md). Em qualquer divergência, os documentos escritos prevalecem sobre os mockups.
 
 ## Screens and IA
@@ -39,7 +41,7 @@ Inventário consolidado em [EXPERIENCE.md#information-architecture](./EXPERIENCE
 | Superfície | Acessada a partir de | Propósito | Cobre FRs |
 | --- | --- | --- | --- |
 | **Barra de Abas Compartilhada** (`Revisão` \| `Limites`) | Fixa no topo de ambas as telas | Alternância em 1 toque com contador de pendentes na aba `Revisão` | `E05-FR-09` |
-| **Revisão de Categorias** | Aba `Revisão` / URL direta | Fila de transações `pendentes` com sugestão do de-para, troca entre as 17 categorias exatas, toggle `Ignorar` e envio em lote (`Salvar tudo`) | `E05-FR-04`, `E05-FR-06`, `E05-FR-07`, `E05-FR-09`, `E05-FR-10` |
+| **Revisão de Categorias** | Aba `Revisão` / URL direta | Fila de transações `pendentes` com sugestão do de-para, troca entre as 17 categorias exatas, toggle `Ignorar`, envio em lote (`Salvar tudo`) e botão sob demanda **"Gerar relatório no Telegram"** (`POST /api/reports/telegram`) | `E05-FR-04`, `E05-FR-06`, `E05-FR-07`, `E05-FR-09`, `E05-FR-10`, `E05-FR-11` |
 | **Limites Mensais** | Aba `Limites` / `/limites` | Edição das 17 categorias com nomes exatos, soma total dinâmica e salvamento em lote | Herdado `FR-09` + alinhamento E05 |
 
 ## Flows and journeys
@@ -48,10 +50,11 @@ Detalhados em [EXPERIENCE.md#key-flows](./EXPERIENCE.md#key-flows):
 
 - **Fluxo 1 — Revisão noturna em lote no celular (`E05-UJ-2`):** Bruno abre a fila de pendentes, ajusta apenas os `<select>` cuja sugestão do Pluggy precisa mudar, marca `Ignorar` se houver lançamento atípico e toca em **Salvar tudo** no rodapé fixo, zerando a fila.
 - **Fluxo 2 — Ajuste de limites mensais:** Alternância via aba superior para `Limites`, edição com teclado decimal e recálculo imediato da soma total antes de **Salvar limites**.
+- **Fluxo 3 — Disparo instantâneo do relatório no Telegram em `/revisao` (`E05-UJ-2`):** A qualquer momento em `/revisao`, Bruno toca em **Gerar relatório no Telegram**; a tela reaproveita a chave de acesso (rodapé, desbloqueio ou `localStorage`), trava o botão com `Enviando relatório...`, chama `POST /api/reports/telegram` e exibe o banner verde `Relatório enviado ao Telegram.` ou feedback claro em caso de erro.
 
 ## States and edge cases
 
-Matriz completa e storyboard `K0 -> K1 -> K2` em [EXPERIENCE.md#state-patterns](./EXPERIENCE.md#state-patterns), cobrindo carregamento (skeleton), fila populada, estorno negativo destacado, card marcado para ignorar, fila vazia, envio em lote com bloqueio anti-duplo-clique, erro 401/403 preservando escolhas, validação de limite e falha de rede.
+Matriz completa e storyboard `K0 -> K1 -> K2` em [EXPERIENCE.md#state-patterns](./EXPERIENCE.md#state-patterns), cobrindo carregamento (skeleton), fila populada, estorno negativo destacado, card marcado para ignorar, fila vazia (com subtítulo atualizado `"Os próximos gastos aparecem aqui após a próxima sincronização horária."`), envio em lote com bloqueio anti-duplo-clique, disparo do relatório no Telegram (chave ausente, estado `Enviando relatório...` com trava anti-duplo-clique, sucesso `200`, concorrência `409`, falha do Telegram `502`/`500` e rede), erro 401/403 preservando escolhas, validação de limite e falha de rede.
 
 Decisões fechadas com o Bruno:
 - **Persistência local da chave:** opção **"Lembrar neste aparelho"** via `localStorage` compartilhada entre `Revisão` e `Limites` (desmarcar remove a chave salva).
@@ -61,7 +64,7 @@ Decisões fechadas com o Bruno:
 
 Tokens de cor, tipografia, espaçamento e componentes especificados em [DESIGN.md](./DESIGN.md) e regras comportamentais em [EXPERIENCE.md#component-patterns](./EXPERIENCE.md#component-patterns):
 
-- Herda integralmente a paleta escura slate de `/limites` (`{colors.bg-canvas}`, `{colors.surface-card}`, `{colors.accent-primary}`), adicionando pills de cartão (`{colors.card-santander-text}`, `{colors.card-itau-text}`), destaque verde para estornos (`{colors.success-text}` / `{colors.success-bg}`), badge discreto de item alterado (`{colors.warning-text}`), `<select>` nativo `>= 44px` com `16px` de fonte para mobile e rodapé fixo de salvamento em lote.
+- Herda integralmente a paleta escura slate de `/limites` (`{colors.bg-canvas}`, `{colors.surface-card}`, `{colors.accent-primary}`), adicionando pills de cartão (`{colors.card-santander-text}`, `{colors.card-itau-text}`), destaque verde para estornos (`{colors.success-text}` / `{colors.success-bg}`), badge discreto de item alterado (`{colors.warning-text}`), `<select>` nativo `>= 44px` com `16px` de fonte para mobile, rodapé fixo de salvamento em lote e botão secundário outline `button-report` (`.btn-report`, largura total, `min-height: 44px`, borda/texto `{colors.accent-primary}`, hover `{colors.accent-tint}`) acima da área de feedback/conteúdo em `/revisao`.
 
 ## Microcopy and accessibility
 

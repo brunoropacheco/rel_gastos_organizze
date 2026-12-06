@@ -88,6 +88,13 @@ components:
     text: '{colors.ink-on-accent}'
     radius: '{rounded.md}'
     minHeight: '48px'
+  button-report:
+    background: 'transparent'
+    hoverBackground: '{colors.accent-tint}'
+    border: '{colors.accent-primary}'
+    text: '{colors.accent-primary}'
+    radius: '{rounded.md}'
+    minHeight: '44px'
   button-ignore:
     background: '{colors.surface-muted}'
     border: '{colors.border-default}'
@@ -112,7 +119,7 @@ Interface pessoal, utilitária e direta, pensada para o Bruno revisar os gastos 
 ## Colors
 
 - **Canvas (`{colors.bg-canvas}`) e Card (`{colors.surface-card}`):** base escura de baixo cansaço visual para uso noturno no celular. Cards de transação e linhas de categoria usam `{colors.surface-inset}` para criar separação limpa sem depender de sombras pesadas.
-- **Destaque único (`{colors.accent-primary}` / `{colors.accent-hover}`):** reservado exclusivamente para a aba ativa, foco de inputs, soma total mensal e botão primário de salvar em lote.
+- **Destaque único (`{colors.accent-primary}` / `{colors.accent-hover}`):** reservado exclusivamente para a aba ativa, foco de inputs, soma total mensal, botão primário de salvar em lote e contorno/texto do botão secundário de disparo sob demanda do relatório no Telegram (`button-report`, com hover em `{colors.accent-tint}`).
 - **Sinais semânticos:**
   - `{colors.success-text}` sobre `{colors.success-bg}` para feedback de salvamento **e** para destacar **estornos/reembolsos** (`-R$`), sinalizando visualmente que abatem o gasto.
   - `{colors.warning-text}` sobre `{colors.warning-bg}` para o indicador discreto de categoria alterada manualmente antes do envio em lote.
@@ -140,13 +147,14 @@ Separação tonal por camadas (`{colors.bg-canvas}` → `{colors.surface-card}` 
 ## Shapes
 
 - `{rounded.sm}` (`6px`) em inputs, selects e botão secundário `Ignorar`.
-- `{rounded.md}` (`10px`) em cards de transação, linhas de categoria, caixa de total e botão primário.
+- `{rounded.md}` (`10px`) em cards de transação, linhas de categoria, caixa de total, botão primário (`button-primary`) e botão secundário de relatório (`button-report`).
 - `{rounded.lg}` (`14px`) no container principal em desktop.
 - `{rounded.full}` (`9999px`) apenas em pills compactos de cartão (`Santander AA`, `Itaú Azul`), parcela (`2/6`) e badge `Estorno`.
 
 ## Components
 
 - **Barra de navegação (`nav-bar`):** duas abas iguais (50% / 50%), altura mínima `48px`, exibindo contador discreto de pendentes na aba `Revisão` quando > 0.
+- **Botão secundário de relatório (`button-report`):** botão outline de largura total (`width: 100%`, `min-height: 44px`, margem inferior `{spacing.3}`) exibido em `/revisao` logo acima da área de feedback e conteúdo para disparar `POST /api/reports/telegram` sob demanda. Usa fundo `transparent`, borda `1px` e texto em `{colors.accent-primary}`, raio `{rounded.md}`, hover em `{colors.accent-tint}` e estado desabilitado (`opacity: 0.6`, rótulo `"Enviando relatório..."`) durante o envio.
 - **Card de transação (`transaction-card`):** 3 faixas verticais limpas — (1) meta superior (pill do cartão + data + pill de parcela opcional à esquerda; valor BRL tabular à direita), (2) descrição completa do estabelecimento sem corte, (3) controle de ação (select de 17 categorias ocupando o espaço principal + botão toggle `Ignorar` ao lado, ambos com `>= 44px` de altura). Quando marcado como `Ignorar`, o card reduz opacidade para `0.55`, risca o valor/descrição e alterna o botão para `Desfazer`.
 - **Linha de limite (`category-row`):** nome exato da categoria à esquerda (quebrando linha suavemente se necessário no celular estreito) e input numérico com prefixo `R$` à direita (`min-height: 44px`, `inputmode="decimal"` para abrir teclado numérico no celular).
 - **Rodapé fixo de salvamento (`sticky-action-bar`):** mostra resumo em tempo real (`5 confirmar · 1 ignorar` ou `Total: R$ 17.500,00`) + botão primário `button-primary` de largura total no celular.

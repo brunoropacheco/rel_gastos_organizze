@@ -3,7 +3,7 @@ title: 'Motor de burn-rate com gate de revisão, abatimento de estornos e cadên
 type: feature
 ticket: 3
 created: '2026-12-04'
-status: built
+status: done
 baseline_revision: '43c92f90ff54b94525dc2b9ae216deb7864b9867'
 route: oneshot
 route_source: pinned

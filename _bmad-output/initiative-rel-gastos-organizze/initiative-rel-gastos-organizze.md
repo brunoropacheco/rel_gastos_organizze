@@ -19,11 +19,11 @@ risk: high
 
 ## Description
 
-Sistema de inteligência financeira pessoal em PostgreSQL que monitora faturas dos cartões Santander AA e Itaú Azul, calcula burn-rate mensal com projeção de fechamento e envia alertas via Telegram (CallMeBot), agora evoluindo no Épico 5 para substituir a API descontinuada do Organizze pela API pessoal do Meu Pluggy com varredura 2x/dia e revisão mobile-first.
+Sistema de inteligência financeira pessoal em PostgreSQL que monitora faturas dos cartões Santander AA e Itaú Azul, calcula burn-rate mensal com projeção de fechamento e envia alertas via Telegram (CallMeBot), agora evoluindo no Épico 5 para substituir a API descontinuada do Organizze pela API pessoal do Meu Pluggy com varredura horária silenciosa (`:30`), ciclos completos com Telegram 2x/dia (07h e 22h BRT), revisão mobile-first e disparo sob demanda do relatório no Telegram.
 
 ## Outcome
 
-O usuário (Bruno) obtém visibilidade diária e preditiva sobre seus gastos de cartão de crédito sem duplicidades, com faturas sincronizadas 2x/dia via Meu Pluggy (07h e 22h BRT), estornos abatidos e revisão rápida de categorias no celular.
+O usuário (Bruno) obtém visibilidade diária e preditiva sobre seus gastos de cartão de crédito sem duplicidades, com faturas sincronizadas de hora em hora via Meu Pluggy (minuto `:30` silencioso) e relatórios completos no Telegram às 07h e 22h BRT (ou sob demanda pela página `/revisao`), estornos abatidos e revisão rápida de categorias no celular.
 
 ## Requirements
 
@@ -43,7 +43,7 @@ O usuário (Bruno) obtém visibilidade diária e preditiva sobre seus gastos de 
 - R14 (NFR-05): Uso estrito de variáveis de ambiente para tokens (Meu Pluggy, Postgres, CallMeBot, API Key); credenciais nunca devem aparecer em logs.
 - R15 (NFR-06): O sistema deve anonimizar ou omitir valores sensíveis em logs de depuração.
 - R16 (NFR-07): O banco de dados deve possuir rotina de backup automático para evitar perda de dados históricos.
-- R17 (E05 / prd-epic-migracao-meu-pluggy): Substituir integralmente a sincronização descontinuada do Organizze pela API pessoal do Meu Pluggy para Santander AA e Itaú Azul (fatura atual e futuras, 07h e 22h BRT), com regras de parcelas por banco, abatimento real de estornos em centavos, de-para estático para as 17 categorias fixas e página web mobile-first de revisão manual protegida por chave.
+- R17 (E05 / prd-epic-migracao-meu-pluggy): Substituir integralmente a sincronização descontinuada do Organizze pela API pessoal do Meu Pluggy para Santander AA e Itaú Azul (fatura atual e futuras, com varredura horária silenciosa no minuto `:30` via `--sync-only` e ciclos completos com Telegram às 07h e 22h BRT), com regras de parcelas por banco, abatimento real de estornos em centavos, de-para estático para as 17 categorias fixas, página web mobile-first de revisão manual e disparo sob demanda do relatório no Telegram protegidos por chave (`X-API-Key`).
 
 ## Constraints
 
@@ -55,7 +55,7 @@ O usuário (Bruno) obtém visibilidade diária e preditiva sobre seus gastos de 
 ## Done when
 
 - Epics 1–4 concluídos em produção no Railway com PostgreSQL SSL, HTTPS/TLS 1.2+, limites persistidos e entregas Telegram.
-- Épico 5 (Migração Organizze → Meu Pluggy) atinge as bandas-alvo 1 semana pós-go-live: precisão vs. apps dos bancos (`E05-KR-1`: ≤ R$ 1,00 / R$ 0,00), confiabilidade das varreduras 07h/22h BRT (`E05-KR-2`: ≥ 98% / 14 de 14 ciclos) e acurácia do de-para inicial (`E05-KR-3`: ≥ 70% confirmadas sem troca).
+- Épico 5 (Migração Organizze → Meu Pluggy) atinge as bandas-alvo 1 semana pós-go-live: precisão vs. apps dos bancos (`E05-KR-1`: ≤ R$ 1,00 / R$ 0,00), confiabilidade dos ciclos completos com envio Telegram às 07h/22h BRT acompanhada da saúde das varreduras horárias silenciosas (`E05-KR-2`: ≥ 98% / 14 de 14 ciclos semanais) e acurácia do de-para inicial (`E05-KR-3`: ≥ 70% confirmadas sem troca).
 - Integração Organizze completamente removida do código e das variáveis de ambiente de produção.
 
 ## Boundaries
@@ -63,7 +63,7 @@ O usuário (Bruno) obtém visibilidade diária e preditiva sobre seus gastos de 
 - Uso pessoal (conta única do Bruno); sem suporte multiusuário, conta corrente, débito ou PIX.
 - Interface web inicial de `/limites` entregue em `backlog/` é evoluída no Épico 5 para compartilhar o shell mobile-first com `/revisao`.
 - Touch point: Webhook Apple Wallet (`/api/webhooks/transactions`) — mantido sem alteração destrutiva e isolado da soma Pluggy até reativação futura (`E05-OQ-1`); owner: epic-migracao-meu-pluggy.
-- Tracer path: Varredura agendada 07h/22h BRT no Meu Pluggy → persistência com projeção Santander / `billForecastDate` Itaú → revisão em lote no celular (`/revisao`) → cálculo de burn-rate assinado em BRT → envio limpo no Telegram.
+- Tracer path: Varredura horária silenciosa (`:30` via `--sync-only`) e ciclos completos 07h/22h BRT no Meu Pluggy → persistência com projeção Santander / `billForecastDate` Itaú → revisão em lote no celular (`/revisao`) com opção de disparo instantâneo (`POST /api/reports/telegram`) → cálculo de burn-rate assinado em BRT → envio limpo no Telegram.
 
 ## References
 
@@ -80,5 +80,6 @@ O usuário (Bruno) obtém visibilidade diária e preditiva sobre seus gastos de 
 ## Notes
 
 - Decision: 2026-12-03 — Integrado `prd-v1.md` v1.1 (mantido como baseline ativo) e adotados os 4 artefatos finais do Épico 5 (`prototype-plan`, `prd-epic`, `ux-epic`, `arch-epic`); R1..R16 preservados sem renumeração para manter histórico dos Epics 1–4 concluídos. Pastas legadas v6 (`archive-v6`, `brainstorming-session-2026-06-07-10-00-00`, `implementation-readiness-report-2026-06-23`) permanecem apenas como histórico não adotado.
+- Decision: 2026-12-06 — REPLAN adotando o PR #31 (`60452a7`: sincronização Pluggy horária silenciosa `:30` via `--sync-only` e botão/endpoint `POST /api/reports/telegram` em `/revisao`) após atualização dos companions (`prd-v1.md` v1.2, `prd-epic-migracao-meu-pluggy.md` v1.2.0, `ux-epic-migracao-meu-pluggy.md` v1.1.0 + `EXPERIENCE.md`/`DESIGN.md`, `arch-epic-migracao-meu-pluggy.md` v1.1.0); IDs `R1..R17` preservados sem renumeração.
 - High-risk check: após 7 dias em produção do Épico 5, conferência manual do log `cycle_reconciliation` contra os apps Santander AA e Itaú Azul (`E05-KR-1`) e auditoria dos logs do Railway confirmando zero vazamento de credenciais e remoção efetiva de `TOKEN_ORGANIZZE`.
 - Parked: Reativação da captura Apple Wallet + conciliação com Pluggy (`E05-OQ-1`) e alerta proativo de expiração de consentimento Open Finance no Telegram (`E05-OQ-2`) estacionados para épico futuro por decisão do Bruno.
