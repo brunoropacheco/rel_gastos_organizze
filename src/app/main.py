@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
-from src.app.api import limits, reviews, webhooks
+from src.app.api import limits, reports, reviews, webhooks
 
 
 @asynccontextmanager
@@ -31,6 +31,7 @@ app = FastAPI(
 app.include_router(webhooks.router)
 app.include_router(limits.router)
 app.include_router(reviews.router)
+app.include_router(reports.router)
 
 
 @app.get("/")

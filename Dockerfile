@@ -23,8 +23,10 @@ RUN chmod +x /app/entrypoint.sh
 # Configurar o crontab (UTC)
 # 0 10 = 07:00 BRT
 # 0 1  = 22:00 BRT
+# 30 * = sincronização Pluggy horária (minuto 30), sem Telegram
 RUN echo "0 10 * * * root cd /app && /usr/local/bin/python -m src.scripts.run_cron >> /var/log/cron.log 2>&1" > /etc/cron.d/copiloto-cron \
     && echo "0 1 * * * root cd /app && /usr/local/bin/python -m src.scripts.run_cron >> /var/log/cron.log 2>&1" >> /etc/cron.d/copiloto-cron \
+    && echo "30 * * * * root cd /app && /usr/local/bin/python -m src.scripts.run_cron --sync-only >> /var/log/cron.log 2>&1" >> /etc/cron.d/copiloto-cron \
     && echo "" >> /etc/cron.d/copiloto-cron \
     && chmod 0644 /etc/cron.d/copiloto-cron
 

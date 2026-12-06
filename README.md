@@ -126,6 +126,20 @@ uvicorn src.app.main:app --reload
 python -m src.scripts.run_cron
 ```
 
+Para executar manualmente apenas a sincronização horária do Meu Pluggy (sem Telegram):
+
+```sh
+python -m src.scripts.run_cron --sync-only
+```
+
+No container, o cron executa esse job todo hora no minuto 30 (UTC), além do ciclo completo (sync + relatório Telegram) às 07h e 22h BRT.
+
+Na tela `/revisao`, o botão **Gerar relatório no Telegram** chama `POST /api/reports/telegram` (header `X-API-Key`) e envia o relatório de burn-rate imediatamente:
+
+```sh
+curl -X POST http://127.0.0.1:8000/api/reports/telegram -H "X-API-Key: $WEBHOOK_API_KEY"
+```
+
 ### 6. Testes
 
 ```sh

@@ -550,6 +550,23 @@ SHARED_STYLES = """
 
   .btn-primary:hover { background: var(--accent-hover); color: #FFFFFF; }
   .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+
+  .btn-report {
+    width: 100%;
+    min-height: 44px;
+    margin-bottom: var(--sp-3);
+    background: transparent;
+    color: var(--accent-primary);
+    border: 1px solid var(--accent-primary);
+    border-radius: var(--rounded-md);
+    font-size: 0.94rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s, opacity 0.15s;
+  }
+
+  .btn-report:hover { background: var(--accent-tint); }
+  .btn-report:disabled { opacity: 0.6; cursor: not-allowed; }
 """
 
 
@@ -609,6 +626,7 @@ def render_revisao_html() -> str:
         <h1>Revisão de Gastos</h1>
         <p>Ajuste apenas o que precisar e toque em <strong>Salvar tudo</strong> no final.</p>
       </div>
+      <button id="report-btn" class="btn-report" type="button">Gerar relatório no Telegram</button>
       <div id="feedback" class="feedback-banner" role="alert"></div>
       <div id="content-area"></div>
     </main>
@@ -637,7 +655,9 @@ def render_revisao_html() -> str:
     let isLoading = false;
     let isSaving = false;
     let isUnlocked = false;
+    let isSendingReport = false;
 
+    const reportBtn = document.getElementById('report-btn');
     const contentArea = document.getElementById('content-area');
     const feedbackEl = document.getElementById('feedback');
     const stickyFooter = document.getElementById('sticky-footer');
@@ -820,7 +840,7 @@ def render_revisao_html() -> str:
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
             </div>
             <h2>Tudo revisado por hoje.</h2>
-            <p>Os próximos gastos aparecem aqui após a varredura das 07h ou 22h.</p>
+            <p>Os próximos gastos aparecem aqui após a próxima sincronização horária.</p>
             <a href="/limites" class="link-btn">Ver Limites</a>
           </div>
         `;
@@ -1019,6 +1039,53 @@ def render_revisao_html() -> str:
         isSaving = false;
         renderQueue();
         showFeedback('Sem conexão com o servidor. Suas alterações continuam aqui — toque em Salvar tudo para tentar novamente.', 'error');
+      }}
+    }});
+
+    reportBtn.addEventListener('click', async () => {{
+      if (isSendingReport) return;
+
+      const unlockInputEl = document.getElementById('unlock-key-input');
+      const apiKey = apiKeyInput.value.trim()
+        || (unlockInputEl ? unlockInputEl.value.trim() : '')
+        || getSavedKey();
+      if (!apiKey || /[^\\x00-\\xFF]/.test(apiKey)) {{
+        showFeedback('Informe sua chave de acesso para gerar o relatório.', 'error');
+        return;
+      }}
+
+      isSendingReport = true;
+      reportBtn.disabled = true;
+      reportBtn.textContent = 'Enviando relatório...';
+      showFeedback('', '');
+
+      try {{
+        const response = await fetch('/api/reports/telegram', {{
+          method: 'POST',
+          headers: {{ 'X-API-Key': apiKey }}
+        }});
+
+        if (response.status === 401 || response.status === 403) {{
+          showFeedback('Chave de acesso inválida. Verifique e tente novamente.', 'error');
+          return;
+        }}
+
+        if (!response.ok) {{
+          const errData = await response.json().catch(() => ({{}}));
+          showFeedback(
+            typeof errData.detail === 'string' ? errData.detail : 'Erro ao enviar o relatório.',
+            'error'
+          );
+          return;
+        }}
+
+        showFeedback('Relatório enviado ao Telegram.', 'success');
+      }} catch (_err) {{
+        showFeedback('Sem conexão com o servidor. Tente novamente.', 'error');
+      }} finally {{
+        isSendingReport = false;
+        reportBtn.disabled = false;
+        reportBtn.textContent = 'Gerar relatório no Telegram';
       }}
     }});
 
