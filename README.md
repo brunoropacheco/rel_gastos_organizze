@@ -1,193 +1,234 @@
-# Relatório de Gastos de Cartão de Crédito (Organizze)
+# Co-Piloto Financeiro — Relatório de Gastos de Cartão (Meu Pluggy)
 
-API em **FastAPI** que automatiza o acompanhamento dos gastos de cartão de crédito (Santander AA e Itaú Azul) do app [Organizze](https://organizze.com.br).
+Backend em **FastAPI** que automatiza o acompanhamento mensal dos gastos de cartão de crédito (**Santander AA** e **Itaú Azul**) integrando diretamente com a API pessoal do **Meu Pluggy**, persistindo dados em **PostgreSQL** e enviando resumos de **burn-rate** no **Telegram** (via [CallMeBot](https://www.callmebot.com/)).
 
-Ela:
+Principais capacidades:
 
-1. Recebe transações em tempo real via **webhook** (ex.: Apple Wallet / Atalhos da Apple).
-2. Sincroniza faturas e transações do Organizze via API e **deduplica** com as do webhook.
-3. Calcula o **burn rate** (gasto vs. limite por categoria e meta diária).
-4. Envia um resumo por mensagem (via [CallMeBot](https://www.callmebot.com/)) em horários agendados (cron).
-5. Disponibiliza uma **página web (`/limites`)** para configurar os limites mensais por categoria (com soma total atualizada em tempo real) e salvar no PostgreSQL.
+1. **Sincronização automática via Meu Pluggy:** busca faturas e transações dos cartões Santander AA (`santander_aa`) e Itaú Azul (`itau_azul`) de hora em hora (minuto `:30`, silenciosa) e nos ciclos completos das **07h e 22h BRT**.
+2. **Regras específicas por banco e limpeza na ingestão:** descarta pagamentos de fatura e registros fantasmas, preserva compras (`+`) e estornos (`-`) em centavos inteiros assinados, projeta/promove parcelas recorrentes no Santander AA e aloca parcelas futuras por `billForecastDate` no Itaú Azul.
+3. **Revisão mobile-first (`/revisao`):** fila de lançamentos pendentes com de-para automático para as **17 categorias fixas**, permitindo confirmar, reclassificar ou ignorar em lote no celular — além de disparar o relatório no Telegram sob demanda.
+4. **Limites mensais (`/limites`):** página integrada no mesmo shell web para ajustar o orçamento das 17 categorias com soma total em tempo real.
+5. **Burn-rate e alertas no Telegram:** calcula gasto líquido (abatendo estornos), saldo restante e meta diária apenas sobre transações `confirmada` do ciclo atual (fechamento dia 10 em BRT `UTC-3`), com envio agendado às 07h/22h BRT e sob demanda.
 
 ## Arquitetura
 
 ```mermaid
 flowchart LR
-    A[Apple Wallet / Atalhos] -->|POST + X-API-Key| B[FastAPI]
-    H[Navegador Web /limites] -->|GET / PUT + X-API-Key| B
-    C[Cron no container] --> D[run_cron.py]
-    D -->|API| E[Organizze]
-    D --> F[(PostgreSQL)]
-    B --> F
-    D -->|resumo| G[CallMeBot]
+    P[API Meu Pluggy] <-- "sync horário (:30) e 07h/22h BRT" --> C[run_cron.py]
+    C --> DB[(PostgreSQL)]
+    C -- "07h / 22h BRT" --> TG[Telegram / CallMeBot]
+
+    W[Web Mobile /revisao e /limites] -- "X-API-Key" --> API[FastAPI]
+    API --> DB
+    API -- "POST /api/reports/telegram" --> TG
 ```
 
 ## Estrutura do Projeto
 
 | Caminho | Descrição |
 |---|---|
-| `src/app/main.py` | Aplicação FastAPI (`/health`, `/limites` e rotas da API) |
-| `src/app/api/` | Rotas (`POST /api/webhooks/transactions`, `GET /limites`, `GET/PUT /api/limits`) |
-| `src/app/core/` | Configuração (`config.py`), segurança e utilitários (hash de deduplicação) |
-| `src/app/db/`, `models/`, `schemas/` | Sessão do banco, modelos SQLModel e schemas Pydantic |
-| `src/app/services/` | Sync com Organizze, reconciliação, cálculo de burn rate e notificações |
-| `src/scripts/run_cron.py` | Rotina agendada: migrações → sync → burn rate → notificação |
-| `alembic/`, `alembic.ini` | Migrações do banco |
-| `Dockerfile`, `entrypoint.sh` | Imagem usada no deploy (API + cron no mesmo container) |
-| `migration/`, `legacy/` | SQL de classificação e scripts analíticos originais |
-| `tests/` | Testes (pytest) |
+| `src/app/main.py` | Aplicação FastAPI (`/` → `/revisao`, `/health` e registro dos routers) |
+| `src/app/api/` | Rotas web e API: `reviews.py` (`/revisao`, `/api/reviews/*`), `limits.py` (`/limites`, `/api/limits`), `reports.py` (`POST /api/reports/telegram`), `webhooks.py` (`/api/webhooks/transactions`) e `web_shell.py` (HTML/CSS/JS inline) |
+| `src/app/core/` | Configurações via ambiente (`config.py`), autenticação `X-API-Key` (`security.py`) e utilitários (`utils.py`) |
+| `src/app/db/`, `models/`, `schemas/` | Sessão síncrona SQLModel, modelos `Transaction` e `Limit` e schemas Pydantic |
+| `src/app/services/` | Cliente Pluggy (`pluggy_client.py`), de-para estático (`pluggy_categories.py`), ingestão/projeção (`sync_service.py`), burn-rate (`intel_service.py`), Telegram (`notify_service.py`) e relatório sob demanda (`report_service.py`) |
+| `src/scripts/run_cron.py` | Rotinas agendadas: ciclo completo (`07h/22h BRT`) e sincronização horária silenciosa (`--sync-only`) |
+| `alembic/`, `alembic.ini` | Migrações do banco de dados PostgreSQL |
+| `Dockerfile`, `entrypoint.sh` | Imagem de produção (FastAPI + `cron` no mesmo container) |
+| `tests/` | Suíte de testes unitários e de API (`pytest`) |
+| `migration/`, `legacy/` | Arquivos históricos do projeto (não usados no fluxo ativo) |
 
 ## Variáveis de Ambiente
 
+Todas as credenciais são lidas exclusivamente via variáveis de ambiente (ou `.env` local) em `src/app/core/config.py`. Nenhum segredo é exibido em logs ou respostas HTTP.
+
 | Variável | Obrigatória | Descrição |
 |---|---|---|
-| `DATABASE_URL` | Sim | URL do PostgreSQL. Prefixo `postgres://` é convertido automaticamente para `postgresql://`. |
-| `TOKEN_ORGANIZZE` | Sim | Token da API do Organizze (Configurações → Desenvolvedor/API). |
-| `WEBHOOK_API_KEY` | Sim | Chave inventada por você; exigida no header `X-API-Key` das chamadas ao webhook e ao salvar limites na página `/limites`. |
-| `CALLMEBOT_USER` | Sim | Usuário/alias do CallMeBot usado para enviar a notificação. |
-| `PORT` | Não | Porta HTTP (o Railway define sozinho; padrão `8000`). |
+| `DATABASE_URL` | Sim | URL do PostgreSQL. Prefixos `postgres://` são normalizados para `postgresql://` (e convertidos para `postgresql+asyncpg://` com `ssl=require` nas rotinas assíncronas). |
+| `WEBHOOK_API_KEY` | Sim | Chave de acesso exigida no header `X-API-Key` em `/api/reviews/*`, `PUT /api/limits`, `POST /api/reports/telegram` e `/api/webhooks/transactions`. |
+| `CALLMEBOT_USER` | Sim | Usuário/alias do CallMeBot para envio das mensagens no Telegram. |
+| `PLUGGY_CLIENT_ID` | Sim | Client ID da API do Meu Pluggy (`POST /auth`). |
+| `PLUGGY_CLIENT_SECRET` | Sim | Client Secret da API do Meu Pluggy. |
+| `PLUGGY_ITEM_ID_SANTANDER` | Sim | `itemId` da conexão do cartão Santander AA no Meu Pluggy. |
+| `PLUGGY_ITEM_ID_ITAU` | Sim | `itemId` da conexão do cartão Itaú Azul no Meu Pluggy. |
+| `PLUGGY_ACCOUNT_ID_SANTANDER` | Não | Override explícito do `accountId` do Santander AA (quando vazio, resolve automaticamente). |
+| `PLUGGY_ACCOUNT_ID_ITAU` | Não | Override explícito do `accountId` do Itaú Azul (quando vazio, resolve automaticamente). |
+| `PLUGGY_API_BASE_URL` | Não | Base URL da API Meu Pluggy (padrão: `https://api.pluggy.ai`). |
+| `PORT` | Não | Porta HTTP do servidor (o Railway define automaticamente; padrão: `8000`). |
 
 ## Deploy no Railway (PostgreSQL incluso)
 
-Este é o setup usado em produção (branch `dev`). O Railway constrói a imagem a partir do `Dockerfile` automaticamente.
+O deploy de produção roda na branch `dev` a partir do `Dockerfile`.
 
-1. No [Railway](https://railway.app), crie um **New Project → Deploy from GitHub repo** e selecione este repositório e a branch desejada (**Settings → Source → Branch**).
-2. No mesmo projeto, clique em **+ New → Database → Add PostgreSQL**.
+1. No [Railway](https://railway.app), crie um **New Project → Deploy from GitHub repo** selecionando este repositório e a branch `dev`.
+2. No mesmo projeto, adicione o banco em **+ New → Database → Add PostgreSQL**.
 3. No serviço da API, abra **Variables** e configure:
-   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (referência ao serviço do banco; ajuste `Postgres` se o serviço tiver outro nome)
-   - `TOKEN_ORGANIZZE`, `WEBHOOK_API_KEY`, `CALLMEBOT_USER`
-4. Em **Settings → Networking**, clique em **Generate Domain** para expor a API publicamente.
-5. Faça o deploy. No start, o container executa:
+   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`
+   - `WEBHOOK_API_KEY`, `CALLMEBOT_USER`
+   - `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET`, `PLUGGY_ITEM_ID_SANTANDER`, `PLUGGY_ITEM_ID_ITAU`
+   - *(Opcional)* `PLUGGY_ACCOUNT_ID_SANTANDER`, `PLUGGY_ACCOUNT_ID_ITAU`
+4. Em **Settings → Networking**, gere o domínio público (**Generate Domain**).
+5. No start, o container executa automaticamente as migrações antes de subir a API:
 
    ```sh
    alembic upgrade head && uvicorn src.app.main:app --host 0.0.0.0 --port ${PORT:-8000}
    ```
 
-   Ou seja, **as migrações rodam automaticamente** a cada deploy.
-6. Valide: `curl https://<seu-dominio>.up.railway.app/health` → `{"status":"ok"}`.
-7. Para ajustar os limites mensais no Railway, acesse `https://<seu-dominio>.up.railway.app/limites` pelo navegador, edite os valores desejados (a soma total é recalculada em tempo real), informe sua `WEBHOOK_API_KEY` e clique em **Salvar Limites**.
+6. Valide em `curl https://<seu-dominio>.up.railway.app/health` → `{"status":"ok"}`.
+7. Acesse `https://<seu-dominio>.up.railway.app/revisao` (ou `/`) no celular para revisar pendências, disparar relatórios no Telegram e alternar para `/limites`.
 
-**Cron:** o `Dockerfile` instala o `cron` e agenda `python -m src.scripts.run_cron` (horários em UTC: `10:00` = 07:00 BRT, `00:00` = 21:00 BRT, e `13:22` = 10:22 BRT). O `entrypoint.sh` copia as variáveis de ambiente para `/etc/environment` para que o cron as enxergue, e os logs aparecem nos logs do serviço no Railway.
+### Agendamento no Container (`cron`)
 
-> Dica: se o serviço do app e o Postgres estão no mesmo projeto, prefira a URL interna (`DATABASE_PRIVATE_URL`/`postgres.railway.internal`) para evitar tráfego público e custos de egress. Para rodar localmente contra o banco do Railway, use a URL pública (`DATABASE_PUBLIC_URL`).
+O `Dockerfile` configura três entradas no `cron` (horários em UTC):
+
+| Expressão (UTC) | Horário BRT | Comando | Comportamento |
+|---|---|---|---|
+| `0 10 * * *` | `07:00 BRT` | `python -m src.scripts.run_cron` | Migrações → Sync Pluggy → Burn-rate → Envio no Telegram |
+| `0 1 * * *` | `22:00 BRT` | `python -m src.scripts.run_cron` | Migrações → Sync Pluggy → Burn-rate → Envio no Telegram |
+| `30 * * * *` | Minuto `:30` de cada hora | `python -m src.scripts.run_cron --sync-only` | Apenas sync Pluggy silencioso (novos itens entram como `pendente`; sem burn-rate e sem Telegram) |
+
+O `entrypoint.sh` exporta as variáveis do ambiente para `/etc/environment` (`env >> /etc/environment`) para que os jobs do `cron` enxerguem as variáveis do Railway, e redireciona `/var/log/cron.log` para o stdout do container.
+
+> Dica: se o app e o Postgres estiverem no mesmo projeto Railway, prefira a URL interna (`DATABASE_PRIVATE_URL`) para evitar custos de egress. Para conectar localmente ao banco do Railway, use a URL pública (`DATABASE_PUBLIC_URL`).
 
 ## Rodando Localmente
 
-Requisitos: Python ≥ 3.12 e um PostgreSQL acessível.
+Requisitos: **Python >= 3.12** e um **PostgreSQL** acessível.
 
-### 1. Clonar e instalar
+### 1. Clonar e instalar dependências
 
 ```sh
-git clone <url-do-repositorio>
+git clone https://github.com/brunoropacheco/rel_gastos_organizze.git
 cd rel_gastos_organizze
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"        # ou: uv pip install -e ".[dev]"
+uv pip install -e ".[dev]"        # ou: pip install -e ".[dev]"
 ```
 
-### 2. Subir um PostgreSQL
+> As dependências oficiais vivem em `pyproject.toml` (`requirements.txt` é vestigial do código legado).
+
+### 2. Subir um PostgreSQL local
 
 Opção A — Docker:
 
 ```sh
-docker run -d --name organizze-pg \
-  -e POSTGRES_USER=user -e POSTGRES_PASSWORD=pass -e POSTGRES_DB=organizze \
+docker run -d --name copiloto-pg \
+  -e POSTGRES_USER=user -e POSTGRES_PASSWORD=pass -e POSTGRES_DB=copiloto \
   -p 5432:5432 postgres:16
 ```
 
-Opção B — usar o banco do Railway (copie a `DATABASE_PUBLIC_URL`). Cuidado: você estará apontando para dados reais.
+Opção B — usar o banco do Railway via `DATABASE_PUBLIC_URL` *(atenção: aponta para dados reais)*.
 
-> O projeto usa Postgres (inclusive o job de cron usa `asyncpg`). SQLite não é suportado de forma confiável.
+> Produção e `run_cron.py` exigem PostgreSQL (`asyncpg` + `ssl=require`). SQLite em memória é usado apenas na suíte de testes unitários.
 
 ### 3. Criar o `.env` na raiz
 
 ```env
-DATABASE_URL=postgresql://user:pass@localhost:5432/organizze
-TOKEN_ORGANIZZE=seu_token_do_organizze
+DATABASE_URL=postgresql://user:pass@localhost:5432/copiloto
 WEBHOOK_API_KEY=uma_chave_secreta_qualquer
 CALLMEBOT_USER=seu_usuario_callmebot
+PLUGGY_CLIENT_ID=seu_client_id_pluggy
+PLUGGY_CLIENT_SECRET=seu_client_secret_pluggy
+PLUGGY_ITEM_ID_SANTANDER=item_id_santander_aa
+PLUGGY_ITEM_ID_ITAU=item_id_itau_azul
 ```
 
-### 4. Migrar e iniciar
+### 4. Aplicar migrações e iniciar a API
 
 ```sh
 alembic upgrade head
 uvicorn src.app.main:app --reload
 ```
 
-- API: http://127.0.0.1:8000
-- Página de Limites Mensais: http://127.0.0.1:8000/limites
+- Raiz (redireciona para revisão): http://127.0.0.1:8000/
+- Revisão de Gastos: http://127.0.0.1:8000/revisao
+- Limites Mensais: http://127.0.0.1:8000/limites
 - Swagger UI: http://127.0.0.1:8000/docs
 - Health check: http://127.0.0.1:8000/health
 
-### 5. Executar a rotina de sync/notificação manualmente
+### 5. Executar rotinas manualmente
+
+Ciclo completo (migrações + sync Pluggy + cálculo de burn-rate + envio Telegram):
 
 ```sh
 python -m src.scripts.run_cron
 ```
 
-Para executar manualmente apenas a sincronização horária do Meu Pluggy (sem Telegram):
+Apenas sincronização horária do Meu Pluggy (sem Telegram):
 
 ```sh
 python -m src.scripts.run_cron --sync-only
 ```
 
-No container, o cron executa esse job todo hora no minuto 30 (UTC), além do ciclo completo (sync + relatório Telegram) às 07h e 22h BRT.
+### 6. Rodar os testes
 
-Na tela `/revisao`, o botão **Gerar relatório no Telegram** chama `POST /api/reports/telegram` (header `X-API-Key`) e envia o relatório de burn-rate imediatamente:
+Com `.env` configurado:
 
 ```sh
-curl -X POST http://127.0.0.1:8000/api/reports/telegram -H "X-API-Key: $WEBHOOK_API_KEY"
+pytest tests/
 ```
 
-### 6. Testes
+Sem `.env` local (fornecendo valores dummy, pois `Settings()` é validado no import):
 
 ```sh
-pytest
+WEBHOOK_API_KEY=test CALLMEBOT_USER=test PLUGGY_CLIENT_ID=test PLUGGY_CLIENT_SECRET=test PLUGGY_ITEM_ID_SANTANDER=test PLUGGY_ITEM_ID_ITAU=test pytest tests/
 ```
 
-## Usando o Webhook
+## Interface Web e APIs
+
+### Revisão de Gastos (`/revisao`) e Relatório sob Demanda
+
+- O HTML inicial de `/revisao` **não embute transações**; a fila é carregada via `GET /api/reviews/pending` autenticado com `X-API-Key` (com opção **"Lembrar neste aparelho"** em `localStorage`, compartilhada com `/limites`).
+- Cada lançamento pendente exibe cartão, data, parcela (quando houver), valor em BRL (estornos negativos destacados em verde com badge `Estorno`), seletor das 17 categorias pré-preenchido pelo de-para e botão `Ignorar` / `Desfazer`.
+- **Salvar tudo** envia as decisões em lote (`POST /api/reviews/batch`) de forma atômica e idempotente (`409 Conflict` se houver tentativa conflitante sobre item já revisado).
+- O botão **Gerar relatório no Telegram** aciona `POST /api/reports/telegram` com trava contra duplo clique no navegador e `asyncio.Lock` no servidor (`409` em envio concorrente, `502` se o Telegram falhar).
 
 ```sh
-curl -X POST http://127.0.0.1:8000/api/webhooks/transactions \
+# Listar fila pendente
+curl http://127.0.0.1:8000/api/reviews/pending \
+  -H "X-API-Key: $WEBHOOK_API_KEY"
+
+# Confirmar/ignorar em lote
+curl -X POST http://127.0.0.1:8000/api/reviews/batch \
   -H "X-API-Key: $WEBHOOK_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"description": "Padaria", "amount_cents": 1590, "date": "2026-01-15T12:30:00"}'
+  -d '{"decisions": [{"id": 42, "action": "confirm", "category_name": "viagem"}]}'
+
+# Disparar relatório de burn-rate no Telegram sob demanda
+curl -X POST http://127.0.0.1:8000/api/reports/telegram \
+  -H "X-API-Key: $WEBHOOK_API_KEY"
 ```
 
-- `amount_cents`: valor em centavos (positivo; `1590` = R$ 15,90).
-- Retorna `201` com a transação. Chamadas repetidas com os mesmos dados não duplicam o registro.
+### Limites Mensais (`/limites`)
 
-## Configurando Limites Mensais (`/limites`)
-
-A aplicação disponibiliza uma página web em **`GET /limites`** (localmente em `http://127.0.0.1:8000/limites` ou no Railway em `https://<seu-dominio>.up.railway.app/limites`):
-
-- Exibe as **17 categorias existentes** com os valores atuais em Reais (`R$`), carregados da tabela `Limits` do PostgreSQL (com fallback automático para `FALLBACK_LIMITS` caso alguma categoria ainda não tenha sido salva no banco).
-- Conforme você altera qualquer valor na tela, a **Soma Total Mensal** no rodapé é recalculada instantaneamente.
-- Para persistir as alterações no banco de dados, preencha o campo com a sua `WEBHOOK_API_KEY` e clique em **Salvar Limites**.
-
-Também é possível consultar ou atualizar os limites diretamente via API (valores em centavos):
+- Exibe as **17 categorias fixas** carregadas da tabela `Limits` (com fallback automático para `FALLBACK_LIMITS`) e recalcula a soma total mensal em tempo real.
+- Para salvar alterações via web ou API, informe a `WEBHOOK_API_KEY` no header `X-API-Key`:
 
 ```sh
-# Consultar limites atuais e soma total
+# Consultar limites atuais e soma total (em centavos)
 curl http://127.0.0.1:8000/api/limits
 
-# Atualizar limites de uma ou mais categorias existentes
+# Atualizar limites de uma ou mais categorias (em centavos)
 curl -X PUT http://127.0.0.1:8000/api/limits \
   -H "X-API-Key: $WEBHOOK_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"limits": {"casa": 280000, "viagem": 300000}}'
 ```
 
+### Webhook Apple Wallet (`/api/webhooks/transactions` — estacionado)
+
+A rota `POST /api/webhooks/transactions` (protegida por `X-API-Key`) segue disponível sem remoção destrutiva, mas registros com `source="webhook"` permanecem isolados da fila de revisão e do cálculo de burn-rate enquanto o fluxo principal opera via Meu Pluggy.
+
 ## Regras de Negócio e Sincronização
 
-1. **Filtro de cartões:** apenas despesas de cartões monitorados são processadas (Santander AA, Itaú Azul).
-2. **Ciclo de fatura:** o sistema busca lançamentos pelo endpoint de faturas (`/invoices`), agrupando pela data de vencimento (`invoice_date`) e não pela data da compra, para respeitar transações movidas manualmente entre faturas.
-3. **Burn rate:** os gastos são agrupados por categoria (em valor absoluto) e comparados aos limites cadastrados no banco, gerando também a meta diária restante no mês.
-4. **Deduplicação (Webhook × Organizze):** transações do Apple Wallet chegam via webhook com valor positivo e sem `invoice_date`. A assinatura de hash usa `abs()` do valor, permitindo casar com as despesas negativas do Organizze. Ao conciliar, a transação herda `invoice_date`, `category_name` etc. da API, entrando no cálculo do burn rate sem perder a descrição original.
+1. **Escopo exclusivo de cartões:** apenas transações de crédito dos cartões **Santander AA** (`santander_aa`) e **Itaú Azul** (`itau_azul`) entram no pipeline; conta corrente, débito e PIX ficam de fora.
+2. **Descarte automático na ingestão:** pagamentos de fatura (`PAGAMENTO DE FATURA`, `PAGAMENTO COM SALDO`, débito automático de fatura) e registros fantasmas do Santander (`billForecastDate` iniciando em `"0001"` e `billPostDate` nulo) são descartados antes da persistência.
+3. **Aritmética assinada em centavos (sem `abs()`):** compras são persistidas como inteiros positivos (`> 0`) e estornos reais como inteiros negativos (`< 0`), abatendo o gasto da categoria e o total da fatura (a barra visual da categoria fica em `0%` quando o líquido é negativo).
+4. **Parcelas assimétricas por banco:**
+   - **Santander AA:** projeta automaticamente na fatura aberta parcelas recorrentes `N+1/T` a partir da última fatura fechada (herdando categoria e status confirmado da parcela anterior) e promove o registro in-place quando a parcela real chega no fechamento, sem duplicar.
+   - **Itaú Azul:** aloca parcelas pendentes pela data de `billForecastDate`, mantendo meses futuros fora do ciclo atual e sem criar projeções artificiais.
+5. **De-para estático, gate de revisão e imutabilidade:** categorias vindas do Pluggy passam por mapeamento estático puro para as 17 chaves fixas (fallback `"outros"`, sem aprendizado automático). Transações novas entram como `pendente` (fora do Telegram) com `suggested_category` imutável; re-syncs nunca sobrescrevem itens já `confirmada` ou `ignorada`.
+6. **Ciclo dia 10 em BRT (`UTC-3`) e resiliência:** o fechamento do ciclo usa sempre horário de Brasília (`UTC-3`). Em falha temporária do Meu Pluggy no ciclo das 07h/22h, o banco é preservado intacto e o relatório segue com o último estado confirmado; erros são registrados com segredos redigidos (`[REDACTED]`).
 
 ## Contato
 
 Dúvidas: brunoropacheco@gmail.com
-**Nota:** Este README foi ajustado para refletir o funcionamento do código atual. Atualize conforme necessário para atender suas necessidades específicas.
-dando um commit para voltar o actions
