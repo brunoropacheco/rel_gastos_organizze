@@ -32,3 +32,11 @@ slug = "epic-migracao-meu-pluggy"
 title = "Migração Organizze para Meu Pluggy"
 description = "O sistema substitui integralmente o Organizze pela API do Meu Pluggy nos cartões Santander AA e Itaú Azul com varredura horária silenciosa (:30), ciclos completos com Telegram 2x/dia (07h e 22h BRT), projeção/reconciliação de parcelas por banco, revisão mobile-first com disparo sob demanda no Telegram e abatimento real de estornos."
 covers = ["R17"]
+
+[[epic]]
+id = 6
+slug = "epic-historico-transacoes"
+title = "Consulta e Edição Retroativa de Transações"
+description = "O usuário consulta transações revisadas dos cartões Santander AA e Itaú Azul na 3ª aba /transacoes com filtros combináveis (nome, categoria, fatura, cartão e status revisado) e corrige retroativamente categoria ou status (confirmada ↔ ignorada) com reflexo imediato no burn-rate e proteção frente a re-syncs."
+covers = ["R18"]
+after = [{ epic = 5, needs = "schema Pluggy (9b7d2e4c1a80), shell web mobile-first compartilhado (/revisao e /limites), auth X-API-Key, sync_service imutável pós-revisão e motor de burn-rate assinado em BRT" }]
