@@ -756,8 +756,36 @@ SHARED_STYLES = """
     justify-content: space-between;
     gap: 8px;
     min-height: 36px;
-    margin: 12px 0 10px;
+    margin: 10px 0 10px;
   }
+
+  .filtered-total-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--accent-tint);
+    border: 1px solid var(--accent-primary);
+    border-radius: var(--rounded-md);
+    margin-bottom: 4px;
+  }
+
+  .filtered-total-label {
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+
+  .filtered-total-value {
+    font-size: 1.12rem;
+    font-weight: 700;
+    color: var(--accent-primary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .filtered-total-value.refund { color: var(--success-text); }
 
   .results-count {
     font-size: 0.85rem;
@@ -1791,6 +1819,11 @@ def render_transacoes_html() -> str:
           </div>
         </div>
 
+        <div id="filtered-total-bar" class="filtered-total-bar" aria-live="polite">
+          <span id="filtered-total-label" class="filtered-total-label">Total confirmado</span>
+          <span id="filtered-total-value" class="filtered-total-value">R$ 0,00</span>
+        </div>
+
         <div id="results-bar" class="results-bar" aria-live="polite">
           <span id="results-count" class="results-count"></span>
           <button id="clear-filters-btn" class="btn-clear-filters hidden" type="button">Limpar filtros</button>
@@ -1816,6 +1849,7 @@ def render_transacoes_html() -> str:
     let hasAnyReviewed = false;
     let hasMore = false;
     let totalCount = 0;
+    let totalAmountCents = 0;
     let currentOffset = 0;
     let requestSeq = 0;
     let searchDebounceTimer = null;
@@ -1843,6 +1877,9 @@ def render_transacoes_html() -> str:
     const unlockArea = document.getElementById('unlock-area');
     const workspaceArea = document.getElementById('workspace-area');
     const filterPanel = document.getElementById('filter-panel');
+    const filteredTotalBar = document.getElementById('filtered-total-bar');
+    const filteredTotalLabel = document.getElementById('filtered-total-label');
+    const filteredTotalValue = document.getElementById('filtered-total-value');
     const resultsBar = document.getElementById('results-bar');
     const resultsCountEl = document.getElementById('results-count');
     const clearFiltersBtn = document.getElementById('clear-filters-btn');
@@ -1953,7 +1990,26 @@ def render_transacoes_html() -> str:
       );
     }}
 
+    function updateFilteredTotal() {{
+      if (filterState.review_status === 'ignorada') {{
+        filteredTotalLabel.textContent = 'Total ignorado';
+      }} else if (filterState.review_status === 'confirmada') {{
+        filteredTotalLabel.textContent = 'Total filtrado';
+      }} else {{
+        filteredTotalLabel.textContent = 'Total confirmado';
+      }}
+
+      if (isLoadingList) {{
+        filteredTotalValue.textContent = '...';
+        filteredTotalValue.classList.remove('refund');
+        return;
+      }}
+      filteredTotalValue.textContent = formatBRL(totalAmountCents);
+      filteredTotalValue.classList.toggle('refund', totalAmountCents < 0);
+    }}
+
     function updateResultsBar() {{
+      updateFilteredTotal();
       if (isLoadingList) {{
         resultsCountEl.textContent = 'Atualizando lista...';
       }} else if (items.length < totalCount) {{
@@ -2165,6 +2221,7 @@ def render_transacoes_html() -> str:
 
       if (isLoadingList) {{
         filterPanel.classList.remove('hidden');
+        filteredTotalBar.classList.remove('hidden');
         resultsBar.classList.remove('hidden');
         updateResultsBar();
         listArea.innerHTML = renderSkeletons();
@@ -2174,6 +2231,7 @@ def render_transacoes_html() -> str:
 
       if (!hasAnyReviewed) {{
         filterPanel.classList.add('hidden');
+        filteredTotalBar.classList.add('hidden');
         resultsBar.classList.add('hidden');
         loadMoreBtn.classList.add('hidden');
         listArea.innerHTML = `
@@ -2187,6 +2245,7 @@ def render_transacoes_html() -> str:
       }}
 
       filterPanel.classList.remove('hidden');
+      filteredTotalBar.classList.remove('hidden');
       resultsBar.classList.remove('hidden');
       updateResultsBar();
 
@@ -2277,6 +2336,7 @@ def render_transacoes_html() -> str:
           unlockArea.classList.add('hidden');
           workspaceArea.classList.remove('hidden');
           filterPanel.classList.add('hidden');
+          filteredTotalBar.classList.add('hidden');
           resultsBar.classList.add('hidden');
           loadMoreBtn.classList.add('hidden');
           listArea.innerHTML = renderSkeletons();
@@ -2330,6 +2390,7 @@ def render_transacoes_html() -> str:
         currentCycleMonth = data.current_cycle_month || '';
         hasAnyReviewed = Boolean(data.has_any_reviewed);
         totalCount = Number(data.total_count || 0);
+        totalAmountCents = Number(data.total_amount_cents || 0);
         hasMore = Boolean(data.has_more);
         currentOffset = Number(data.offset || 0);
 
@@ -2496,9 +2557,25 @@ def render_transacoes_html() -> str:
         const updated = result.item;
         savingIds.delete(txId);
 
+        const prevStatus = tx.review_status;
         const matchesCategory = filterState.category === 'all' || updated.category_name === filterState.category;
         const matchesStatus = filterState.review_status === 'all' || updated.review_status === filterState.review_status;
         const hiddenByFilter = !(matchesCategory && matchesStatus);
+
+        const countedBefore = filterState.review_status === 'ignorada'
+          ? prevStatus === 'ignorada'
+          : prevStatus === 'confirmada';
+        const countedAfter = matchesCategory && (
+          filterState.review_status === 'ignorada'
+            ? updated.review_status === 'ignorada'
+            : updated.review_status === 'confirmada'
+        );
+        if (countedBefore) {{
+          totalAmountCents -= tx.amount_cents;
+        }}
+        if (countedAfter) {{
+          totalAmountCents += updated.amount_cents;
+        }}
 
         if (hiddenByFilter) {{
           items = items.filter((item) => item.id !== txId);
@@ -2511,6 +2588,7 @@ def render_transacoes_html() -> str:
           }}
           markRecentlySaved(txId);
           updateSingleCard(txId);
+          updateFilteredTotal();
         }}
 
         showFeedback(buildPatchSuccessMessage(action, updated, hiddenByFilter), 'success');

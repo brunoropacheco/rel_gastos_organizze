@@ -155,7 +155,9 @@ def test_transacoes_and_shared_3tab_nav_no_organizze_no_ssr_leaks():
     assert 'href="/transacoes" id="tab-transacoes" class="nav-tab active" aria-current="page"' in tx_html
     assert 'href="/limites"' in tx_html
     assert 'id="sticky-footer"' not in tx_html
-    assert 'class="total-box"' not in tx_html
+    assert 'id="filtered-total-bar"' in tx_html
+    assert 'id="filtered-total-value"' in tx_html
+    assert "Total confirmado" in tx_html
     assert "font-size: 16px;" in tx_html
     assert "min-height: 44px;" in tx_html
     assert 'role="alert"' in tx_html
@@ -334,9 +336,9 @@ def test_list_transactions_isolation_ordering_and_fallback_serialization():
         {"key": "santander_aa", "label": "Santander AA"},
         {"key": "itau_azul", "label": "Itaú Azul"},
     ]
-    # Sem totalizador monetário agregado (E06-OQ-2)
-    for forbidden_key in ("total_cents", "net_cents", "total_amount_cents", "sum_cents"):
-        assert forbidden_key not in body
+    # Total assinado do recorte em `all` soma apenas confirmadas (sem abs()):
+    # 8990 (proj) - 149000 (estorno) + 3490 (uber) = -136520 (exclui ignoradas 45000 e 1200)
+    assert body["total_amount_cents"] == 8990 - 149000 + 3490
 
     ids = [item["id"] for item in body["items"]]
     assert ids == [t_newest, t_refund, t_ignored_fallback_outros, t_ignored_fallback_sugg, t_proj]
@@ -549,7 +551,7 @@ def test_list_transactions_combined_filters_null_invoice_and_validation_422():
     assert res_und.status_code == 200
     assert [i["id"] for i in res_und.json()["items"]] == [t2]
 
-    # Filtro review_status=ignorada
+    # Filtro review_status=ignorada (soma itens ignorados filtrados)
     res_ign = client.get(
         "/api/transactions",
         params={"review_status": "ignorada", "invoice_month": "all"},
@@ -557,6 +559,16 @@ def test_list_transactions_combined_filters_null_invoice_and_validation_422():
     )
     assert res_ign.status_code == 200
     assert [i["id"] for i in res_ign.json()["items"]] == [t2]
+    assert res_ign.json()["total_amount_cents"] == 9200
+
+    # Filtro review_status=confirmada (soma apenas confirmadas do recorte)
+    res_conf = client.get(
+        "/api/transactions",
+        params={"review_status": "confirmada", "invoice_month": "all"},
+        headers=headers,
+    )
+    assert res_conf.status_code == 200
+    assert res_conf.json()["total_amount_cents"] == 6500 + 8000 + 1500
 
     # invoice_date IS NULL: fora de available_invoices e YYYY-MM, acessível em invoice_month=all
     res_all = client.get("/api/transactions", params={"invoice_month": "all"}, headers=headers)
@@ -612,20 +624,24 @@ def test_list_transactions_pagination_limit_offset():
             created_ids.append(tx_id)
 
     expected_desc = list(reversed(created_ids))
+    expected_full_total = sum(1000 + idx for idx in range(7))
     headers = {"X-API-Key": "testkey"}
 
     p1 = client.get("/api/transactions", params={"limit": 3, "offset": 0}, headers=headers).json()
     assert p1["total_count"] == 7
+    assert p1["total_amount_cents"] == expected_full_total
     assert p1["has_more"] is True
     assert [i["id"] for i in p1["items"]] == expected_desc[0:3]
 
     p2 = client.get("/api/transactions", params={"limit": 3, "offset": 3}, headers=headers).json()
     assert p2["total_count"] == 7
+    assert p2["total_amount_cents"] == expected_full_total
     assert p2["has_more"] is True
     assert [i["id"] for i in p2["items"]] == expected_desc[3:6]
 
     p3 = client.get("/api/transactions", params={"limit": 3, "offset": 6}, headers=headers).json()
     assert p3["total_count"] == 7
+    assert p3["total_amount_cents"] == expected_full_total
     assert p3["has_more"] is False
     assert [i["id"] for i in p3["items"]] == expected_desc[6:7]
 

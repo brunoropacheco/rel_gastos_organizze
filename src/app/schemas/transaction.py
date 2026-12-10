@@ -62,6 +62,7 @@ class TransactionListResponse(BaseModel):
 
     status: Literal["success"] = "success"
     total_count: int
+    total_amount_cents: int
     has_more: bool
     limit: int
     offset: int

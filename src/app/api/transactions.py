@@ -330,6 +330,17 @@ def list_reviewed_transactions(
     total_count = int(
         session.exec(select(func.count()).select_from(Transaction).where(*conditions)).one()
     )
+    # Soma assinada em centavos (sem abs(), estornos negativos abatem o total).
+    # Na visão 'all', ignora itens 'ignorada' para refletir o gasto real do recorte;
+    # na visão 'ignorada', soma os itens ignorados filtrados.
+    total_conditions = list(conditions)
+    if review_status == "all":
+        total_conditions.append(Transaction.review_status == REVIEW_STATUS_CONFIRMED)
+    total_amount_cents = int(
+        session.exec(
+            select(func.coalesce(func.sum(Transaction.amount_cents), 0)).where(*total_conditions)
+        ).one()
+    )
     rows = session.exec(
         select(Transaction)
         .where(*conditions)
@@ -344,6 +355,7 @@ def list_reviewed_transactions(
     return TransactionListResponse(
         status="success",
         total_count=total_count,
+        total_amount_cents=total_amount_cents,
         has_more=has_more,
         limit=limit,
         offset=offset,
