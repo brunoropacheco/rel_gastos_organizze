@@ -1,5 +1,5 @@
 <!-- bmad:context -->
-<!-- Verified 2026-12-10 against Epic 6 (epic-historico-transacoes). Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
+<!-- Verified 2026-12-11 against Epic 7 (epic-virada-ciclo-e-resiliencia-pluggy). Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
 
 ## rel_gastos_organizze
 
@@ -7,7 +7,7 @@ Backend em FastAPI que sincroniza faturas dos cartões Santander AA e Itaú Azul
 
 ## Policy
 
-- Nunca hardcode tokens, senhas ou chaves — leia `DATABASE_URL`, `WEBHOOK_API_KEY`, `CALLMEBOT_USER` e `PLUGGY_*` via `src/app/core/config.py` (`.env` / variáveis de ambiente) e nunca registre credenciais em logs ou respostas HTTP (use `redact_secrets` de `src/app/services/pluggy_client.py`).
+- Nunca hardcode tokens, senhas ou chaves — leia `DATABASE_URL`, `WEBHOOK_API_KEY`, `CALLMEBOT_USER` e `PLUGGY_*` via `src/app/core/config.py` (`.env` / variáveis de ambiente), mantenha `configure_third_party_loggers()` (`src/app/core/logging.py`, `httpx`/`httpcore` em `WARNING`) ativo em `main.py`/`run_cron.py`, e nunca registre credenciais, `itemId` ou texto financeiro em logs ou respostas HTTP (use `redact_secrets` de `src/app/services/pluggy_client.py`).
 
 ## Where things are
 
@@ -36,8 +36,9 @@ Backend em FastAPI que sincroniza faturas dos cartões Santander AA e Itaú Azul
 ## Known pitfalls
 
 - O cron no container (`Dockerfile`) depende de `env >> /etc/environment` em `entrypoint.sh` para enxergar variáveis do Railway — não remova essa linha ao editar o entrypoint.
-- Parcelas têm regras assimétricas por banco em `src/app/services/sync_service.py`: apenas `santander_aa` projeta parcelas recorrentes `N+1/T` a partir da última fatura fechada e promove in-place no fechamento; `itau_azul` aloca por `billForecastDate` sem projeção artificial.
+- Parcelas e virada de ciclo têm regras assimétricas por banco em `src/app/services/sync_service.py`: no `santander_aa`, transações `PENDING` aplicam corte real do dia 8 em BRT (`day <= 8` mês atual; `day >= 9` mês seguinte, piso `card_open_month`), `/bills` prevalece no fechamento (reconciliando `prev_cycle_month` sem backfill de inéditas), e parcelas recorrentes `N+1/T` são projetadas tanto pós-`/bills` quanto antecipadamente (dias 9–10 BRT ou atraso de `/bills`) com deduplicação em 3 camadas e promoção in-place; no `itau_azul`, aloca por `billForecastDate` sem projeção artificial.
+- Nos dias 9 e 10 em BRT (`is_dual_cycle_window`), `report_service.py` / `notify_service.py` enviam 1 única mensagem empilhada no Telegram (fatura atual + próxima) respeitando `<= 3.500` chars URL-encoded no CallMeBot (cascata N0→N3) e anexando no rodapé eventual alerta de saúde `GET /items/{itemId}` (`> 24h` ou erro de conexão); nos demais dias o formato único permanece inalterado.
 - Em `src/app/api/reports.py`, `_report_lock` (`asyncio.Lock`) impede envios simultâneos no mesmo processo (`HTTP 409`); mantenha o lock e a redação de segredos ao mexer no disparo sob demanda.
-- O job horário (`python -m src.scripts.run_cron --sync-only`) roda no minuto `:30` apenas para ingestão silenciosa e nunca deve disparar Telegram (exclusivo dos ciclos 07h/22h BRT e de `POST /api/reports/telegram`).
+- O job horário (`python -m src.scripts.run_cron --sync-only`) roda no minuto `:30` apenas para ingestão silenciosa e coleta de log `pluggy_item_health`, e nunca deve disparar Telegram (exclusivo dos ciclos 07h/22h BRT e de `POST /api/reports/telegram`).
 
 <!-- /bmad:context -->

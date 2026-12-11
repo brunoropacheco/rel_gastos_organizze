@@ -806,7 +806,8 @@ SHARED_STYLES = """
 
   .btn-clear-filters:hover { text-decoration: underline; }
 
-  .pill-projected {
+  .pill-projected,
+  .pill-next-invoice {
     background: var(--projected-bg);
     color: var(--projected-text);
     border: 1px solid var(--projected-border);
@@ -1005,6 +1006,7 @@ def render_revisao_html() -> str:
 
     let categories = [];
     let transactions = [];
+    let currentCycleMonth = '';
     let isLoading = false;
     let isSaving = false;
     let isUnlocked = false;
@@ -1036,6 +1038,16 @@ def render_revisao_html() -> str:
         currency: 'BRL'
       }});
       return neg ? `-${{formatted}}` : formatted;
+    }}
+
+    function extractInvoiceMonth(tx) {{
+      if (tx && typeof tx.invoice_month === 'string' && /^\\d{{4}}-\\d{{2}}$/.test(tx.invoice_month)) {{
+        return tx.invoice_month;
+      }}
+      if (tx && typeof tx.invoice_date === 'string' && /^\\d{{4}}-\\d{{2}}/.test(tx.invoice_date)) {{
+        return tx.invoice_date.slice(0, 7);
+      }}
+      return '';
     }}
 
     function formatShortDate(isoStr) {{
@@ -1206,6 +1218,11 @@ def render_revisao_html() -> str:
         const cardCls = tx.ignored ? 'tx-card ignored' : (isModified ? 'tx-card modified' : 'tx-card');
         const cardPillCls = tx.card_key === 'santander_aa' ? 'pill-santander' : 'pill-itau';
         const showInstallment = tx.installment && tx.total_installments && tx.total_installments > 1;
+        const invoiceMonth = extractInvoiceMonth(tx);
+        const dateMeta = invoiceMonth
+          ? `${{formatShortDate(tx.date)}} · Fat. ${{escapeHtml(invoiceMonth)}}`
+          : formatShortDate(tx.date);
+        const isNextInvoice = Boolean(invoiceMonth && currentCycleMonth && invoiceMonth > currentCycleMonth);
         const optionsHtml = categories.map((cat) =>
           `<option value="${{escapeHtml(cat)}}" ${{tx.selected === cat ? 'selected' : ''}}>${{escapeHtml(cat)}}</option>`
         ).join('');
@@ -1215,8 +1232,10 @@ def render_revisao_html() -> str:
             <div class="tx-meta-row">
               <div class="tx-pills">
                 <span class="pill ${{cardPillCls}}">${{escapeHtml(tx.card_label)}}</span>
-                <span class="tx-date">${{formatShortDate(tx.date)}}</span>
+                <span class="tx-date">${{dateMeta}}</span>
+                ${{isNextInvoice ? `<span class="pill pill-next-invoice" title="Entra na próxima fatura (${{escapeHtml(invoiceMonth)}})">Próx. fatura</span>` : ''}}
                 ${{showInstallment ? `<span class="pill pill-installment">${{tx.installment}}/${{tx.total_installments}}</span>` : ''}}
+                ${{tx.is_projected ? '<span class="pill pill-projected">Projetada</span>' : ''}}
                 ${{isRefund ? '<span class="pill pill-refund">Estorno</span>' : ''}}
                 ${{isModified ? '<span class="pill pill-modified">Alterada</span>' : ''}}
               </div>
@@ -1298,6 +1317,7 @@ def render_revisao_html() -> str:
 
         const data = await response.json();
         categories = Array.isArray(data.categories) ? data.categories : [];
+        currentCycleMonth = typeof data.current_cycle_month === 'string' ? data.current_cycle_month : '';
         transactions = (Array.isArray(data.items) ? data.items : []).map((item) => ({{
           ...item,
           selected: item.category_name || item.suggested_category || 'outros',
@@ -1910,6 +1930,16 @@ def render_transacoes_html() -> str:
         currency: 'BRL'
       }});
       return neg ? `-${{formatted}}` : formatted;
+    }}
+
+    function extractInvoiceMonth(tx) {{
+      if (tx && typeof tx.invoice_month === 'string' && /^\\d{{4}}-\\d{{2}}$/.test(tx.invoice_month)) {{
+        return tx.invoice_month;
+      }}
+      if (tx && typeof tx.invoice_date === 'string' && /^\\d{{4}}-\\d{{2}}/.test(tx.invoice_date)) {{
+        return tx.invoice_date.slice(0, 7);
+      }}
+      return '';
     }}
 
     function formatShortDate(isoStr) {{

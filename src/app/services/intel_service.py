@@ -1,5 +1,6 @@
 import datetime
 import logging
+import re
 from typing import Dict, Optional
 
 from sqlalchemy import extract
@@ -173,37 +174,66 @@ def upsert_monthly_limits_sync(session: Session, new_limits: Dict[str, int]) -> 
     return merged_limits
 
 
+CYCLE_MONTH_PATTERN = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+
+
+def _resolve_target_cycle(
+    reference_date: datetime.date,
+    target_cycle_month: Optional[str] = None,
+) -> tuple[int, int]:
+    """
+    Resolve `(target_year, target_month)` a partir de `target_cycle_month` explícito
+    (`YYYY-MM`) ou pela regra de fechamento no dia 10 em BRT sobre `reference_date`.
+
+    Args:
+        reference_date: Data de referência em BRT (`UTC-3`).
+        target_cycle_month: Competência opcional `YYYY-MM`.
+
+    Returns:
+        Tupla `(target_year, target_month)`.
+
+    Raises:
+        ValueError: Quando `target_cycle_month` não respeita o formato `YYYY-MM`.
+    """
+    if target_cycle_month is not None:
+        match = CYCLE_MONTH_PATTERN.match(target_cycle_month.strip())
+        if not match or int(match.group(1)) <= 1:
+            raise ValueError(f"Competência de ciclo inválida: {target_cycle_month!r}")
+        return int(match.group(1)), int(match.group(2))
+
+    if reference_date.day <= 10:
+        return reference_date.year, reference_date.month
+    if reference_date.month == 12:
+        return reference_date.year + 1, 1
+    return reference_date.year, reference_date.month + 1
+
+
 async def get_current_month_spent(
     session: AsyncSession,
     reference_date: Optional[datetime.date] = None,
+    target_cycle_month: Optional[str] = None,
 ) -> dict:
     """
     Consolida os gastos do ciclo da fatura atual (fechamento dia 10 em BRT `UTC-3`)
-    somando exclusivamente transações Pluggy/projetadas com `review_status == 'confirmada'`
-    em aritmética assinada (sem `abs()`, abatendo estornos negativos) e registra o evento
-    estruturado `cycle_reconciliation` por cartão nos logs.
+    ou de uma competência explícita `target_cycle_month` (`YYYY-MM`), somando
+    exclusivamente transações Pluggy/projetadas com `review_status == 'confirmada'`
+    em aritmética assinada (sem `abs()`, abatendo estornos negativos) e registrando
+    o evento estruturado `cycle_reconciliation` por cartão nos logs.
 
     Args:
         session: Sessão assíncrona ativa do banco de dados.
         reference_date: Data de referência opcional (padrão: data atual em BRT `UTC-3`).
+        target_cycle_month: Competência explícita opcional (`YYYY-MM`).
 
     Returns:
         Dicionário com `total`, `spent_by_category`, `qtde_parcelado`,
-        `qtde_ultima_parcela` e `end_date`.
+        `qtde_ultima_parcela`, `end_date` e `cycle_month`.
     """
     if reference_date is None:
         reference_date = get_brt_today()
 
-    if reference_date.day <= 10:
-        target_month = reference_date.month
-        target_year = reference_date.year
-    else:
-        target_month = reference_date.month + 1
-        target_year = reference_date.year
-        if target_month > 12:
-            target_month = 1
-            target_year += 1
-
+    target_year, target_month = _resolve_target_cycle(reference_date, target_cycle_month)
+    cycle_month_str = f"{target_year:04d}-{target_month:02d}"
     end_date = datetime.date(target_year, target_month, 10)
 
     try:
@@ -272,6 +302,7 @@ async def get_current_month_spent(
             "qtde_parcelado": qtde_parcelado,
             "qtde_ultima_parcela": qtde_ultima_parcela,
             "end_date": end_date,
+            "cycle_month": cycle_month_str,
         }
     except SQLAlchemyError:
         logger.exception("Erro de banco de dados ao buscar gastos do mês.")
@@ -281,6 +312,7 @@ async def get_current_month_spent(
             "qtde_parcelado": 0,
             "qtde_ultima_parcela": 0,
             "end_date": end_date,
+            "cycle_month": cycle_month_str,
         }
 
 
@@ -288,26 +320,34 @@ async def calculate_burn_rate_velocity(
     session: AsyncSession,
     projected_fixed_expenses_cents: int = 0,
     reference_date: Optional[datetime.date] = None,
+    target_cycle_month: Optional[str] = None,
 ) -> dict:
     """
-    Calcula a velocidade de queima de caixa (Burn-Rate Velocity) do ciclo atual em BRT,
-    subtraindo gastos confirmados assinados e gastos fixos projetados do orçamento total
-    e dividindo pelos dias restantes até o dia 10.
+    Calcula a velocidade de queima de caixa (Burn-Rate Velocity) do ciclo atual em BRT
+    ou de uma competência explícita `target_cycle_month` (`YYYY-MM`), subtraindo gastos
+    confirmados assinados e gastos fixos projetados do orçamento total e dividindo pelos
+    dias restantes até o dia 10 da competência-alvo.
 
     Args:
         session: Sessão assíncrona ativa do banco de dados.
         projected_fixed_expenses_cents: Gastos fixos projetados em centavos.
         reference_date: Data de referência opcional (padrão: data atual em BRT `UTC-3`).
+        target_cycle_month: Competência explícita opcional (`YYYY-MM`).
 
     Returns:
         Dicionário com orçamento total, gasto líquido confirmado, saldo restante,
-        dias restantes, meta diária, contagens de parcelados e detalhamento por categoria.
+        dias restantes, meta diária, contagens de parcelados, detalhamento por categoria
+        e `cycle_month`.
     """
     if reference_date is None:
         reference_date = get_brt_today()
 
     total_budget_cents = await get_total_limits(session)
-    spent_data = await get_current_month_spent(session, reference_date)
+    spent_data = await get_current_month_spent(
+        session,
+        reference_date=reference_date,
+        target_cycle_month=target_cycle_month,
+    )
     total_spent_cents = spent_data["total"]
 
     remaining_budget = total_budget_cents - total_spent_cents - projected_fixed_expenses_cents
@@ -341,6 +381,7 @@ async def calculate_burn_rate_velocity(
         }
 
     return {
+        "cycle_month": spent_data["cycle_month"],
         "total_budget_cents": total_budget_cents,
         "total_spent_cents": total_spent_cents,
         "projected_fixed_expenses_cents": projected_fixed_expenses_cents,

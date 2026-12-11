@@ -40,3 +40,11 @@ title = "Consulta e Edição Retroativa de Transações"
 description = "O usuário consulta transações revisadas dos cartões Santander AA e Itaú Azul na 3ª aba /transacoes com filtros combináveis (nome, categoria, fatura, cartão e status revisado) e corrige retroativamente categoria ou status (confirmada ↔ ignorada) com reflexo imediato no burn-rate e proteção frente a re-syncs."
 covers = ["R18"]
 after = [{ epic = 5, needs = "schema Pluggy (9b7d2e4c1a80), shell web mobile-first compartilhado (/revisao e /limites), auth X-API-Key, sync_service imutável pós-revisão e motor de burn-rate assinado em BRT" }]
+
+[[epic]]
+id = 7
+slug = "epic-virada-ciclo-e-resiliencia-pluggy"
+title = "Virada de Ciclo, Visão Dupla e Resiliência Pluggy"
+description = "O sistema blinda a virada mensal do ciclo financeiro com corte real do dia 8 em BRT, reconciliação de prev_cycle_month e projeção antecipada resiliente no Santander AA, entrega visão dupla empilhada em 1 mensagem segura no Telegram nos dias 9 e 10 com selo de fatura em /revisao, monitora proativamente a saúde dos itens Pluggy e elimina vazamentos em logs HTTP."
+covers = ["R19"]
+after = [{ epic = 6, needs = "base operacional consolidada de E05/E06 (sync_service Pluggy, burn-rate assinado em BRT, shell web de 3 abas em web_shell.py, disparo Telegram 07h/22h e sob demanda com _report_lock, e schema 9b7d2e4c1a80)" }]

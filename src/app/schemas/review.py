@@ -14,6 +14,7 @@ class PendingTransactionItem(BaseModel):
     id: int
     date: datetime
     invoice_date: Optional[datetime] = None
+    invoice_month: Optional[str] = None
     card_key: str
     card_label: str
     description: str
@@ -30,6 +31,7 @@ class PendingReviewsResponse(BaseModel):
 
     status: Literal["success"] = "success"
     pending_count: int
+    current_cycle_month: str
     categories: list[str]
     items: list[PendingTransactionItem]
 

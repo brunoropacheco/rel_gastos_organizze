@@ -9,17 +9,23 @@ from sqlmodel import Session
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from src.app.core.config import settings
+from src.app.core.logging import configure_third_party_loggers
 from src.app.db.session import engine
 from src.app.services.intel_service import calculate_burn_rate_velocity
 from src.app.services.notify_service import format_telegram_message, send_telegram_message
 from src.app.services.pluggy_client import extract_url_password, redact_secrets
-from src.app.services.report_service import build_async_db_url
+from src.app.services.report_service import (
+    build_async_db_url,
+    generate_burn_rate_report,
+    log_telegram_report_dispatch,
+)
 from src.app.services.sync_service import PluggySyncSummary, run_sync_and_reconcile
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
+configure_third_party_loggers()
 logger = logging.getLogger(__name__)
 
 
@@ -76,6 +82,8 @@ async def run_jobs() -> PluggySyncSummary:
         settings.pluggy_client_secret,
         settings.webhook_api_key,
         settings.callmebot_user,
+        settings.pluggy_item_id_santander,
+        settings.pluggy_item_id_itau,
         extract_url_password(settings.database_url),
     )
 
@@ -93,19 +101,23 @@ async def run_jobs() -> PluggySyncSummary:
         sync_summary = PluggySyncSummary(status="error", cards_processed=0)
     logger.info("Sincronização finalizada com status=%s.", sync_summary.status)
 
-    # 2. Cálculo de Burn-Rate Velocity (sobre estado confirmado em BRT) e envio Telegram
+    # 2. Cálculo de Burn-Rate Velocity (único ou visão dupla nos dias 9-10 BRT) e envio Telegram
     logger.info("Calculando Burn-Rate Velocity...")
     async_db_url, connect_args = _build_async_db_url(settings.database_url)
     async_engine = create_async_engine(async_db_url, connect_args=connect_args)
     telegram_ok = False
 
     try:
+        active_health_alerts = [h for h in sync_summary.item_health if h.is_alert]
         async with AsyncSession(async_engine) as async_session:
-            stats = await calculate_burn_rate_velocity(async_session)
+            report = await generate_burn_rate_report(
+                async_session,
+                health_alerts=active_health_alerts,
+            )
 
         logger.info("Enviando notificação no Telegram...")
-        msg = format_telegram_message(stats)
-        telegram_ok = await send_telegram_message(msg)
+        telegram_ok = await send_telegram_message(report.text)
+        log_telegram_report_dispatch(report, sent_ok=telegram_ok)
 
         if telegram_ok:
             logger.info("Notificação enviada com sucesso!")
@@ -149,6 +161,8 @@ async def run_hourly_sync() -> PluggySyncSummary:
         settings.pluggy_client_secret,
         settings.webhook_api_key,
         settings.callmebot_user,
+        settings.pluggy_item_id_santander,
+        settings.pluggy_item_id_itau,
         extract_url_password(settings.database_url),
     )
 

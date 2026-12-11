@@ -1,0 +1,61 @@
+# Breakdown do Épico 7 — Virada de Ciclo, Visão Dupla e Resiliência Pluggy
+# Fatiamento adotado verbatim do Chunky story slice map de prd-epic-virada-ciclo-e-resiliencia-pluggy.md.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Corte real do dia 8, reconciliação da fatura recém-fechada e projeção resiliente do Santander AA"
+description = "Atualiza sync_service.py para alocar PENDING do Santander AA pelo corte real do dia 8 em BRT (mantendo Itaú Azul intocado), reconciliar prev_cycle_month pela verdade oficial de /bills com regra anti-backfill, projetar parcelas recorrentes antecipadamente com deduplicação em 3 camadas e corrigir a herança de confirmação sem exigir external_id nulo."
+verify = "Compras PENDING do Santander AA respeitam dia <= 8 / >= 9 em BRT com piso >= card_open_month (Itaú Azul intocado); /bills de prev_cycle_month corrige invoice_date e promove projeções preservando revisão com anti-backfill; projeções antecipadas cobrem dias 9-10 e atrasos de /bills com 0 duplicidades; herança funciona após troca de external_id; e pluggy_sync_summary registra projected_early e invoice_date_corrected."
+covers = ["R1", "R2", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "medium"
+references = [
+  "prd — _bmad-output/initiative-rel-gastos-organizze/prd-epic-virada-ciclo-e-resiliencia-pluggy/prd-epic-virada-ciclo-e-resiliencia-pluggy.md, section Requirements (E07-FR-01..04), Rules, edge cases and failure modes and Instrumentation (E07-M1)",
+  "architecture — _bmad-output/initiative-rel-gastos-organizze/arch-epic-virada-ciclo-e-resiliencia-pluggy/arch-epic-virada-ciclo-e-resiliencia-pluggy.md, section Story seam contracts (E07-S1), Data schema and migrations, Component and state flows and Invariants and decisions (AD-1, AD-2, AD-3, AD-7)"
+]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Visão dupla empilhada no Telegram nos dias 9 e 10 e selo de fatura em /revisao"
+description = "Generaliza intel_service.py por competência e entrega 1 única mensagem empilhada de visão dupla no Telegram nos dias 9 e 10 em BRT (07h/22h e sob demanda) com cascata determinística <= 3.500 chars URL-encoded e log telegram_report_dispatch, preservando formato único nos demais dias e adicionando o selo dd/mm · Fat. YYYY-MM e pill Próx. fatura em /revisao."
+verify = "Nos dias 9 e 10 BRT (07h/22h e POST /api/reports/telegram), 1 única mensagem empilhada (Bloco 1 atual + Bloco 2 próxima, centavos assinados sem abs(), cascata N0..N3 <= 3.500 chars) é enviada com log telegram_report_dispatch; dias 1-8 e 11-31 preservam formato único byte-a-byte; GET /api/reviews/pending expõe current_cycle_month e invoice_month; e /revisao exibe dd/mm · Fat. YYYY-MM + Próx. fatura sem dados no SSR."
+covers = ["R5", "R6", "R7", "R8", "R9"]
+after = [1]
+hitl = false
+risk = "medium"
+references = [
+  "prd — _bmad-output/initiative-rel-gastos-organizze/prd-epic-virada-ciclo-e-resiliencia-pluggy/prd-epic-virada-ciclo-e-resiliencia-pluggy.md, section Requirements (E07-FR-05..07), Rules, edge cases and failure modes and Instrumentation (E07-M1, E07-M2)",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/ux-epic-virada-ciclo-e-resiliencia-pluggy.md",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/DESIGN.md",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/EXPERIENCE.md#information-architecture",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/EXPERIENCE.md#voice-and-tone",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/EXPERIENCE.md#accessibility-floor",
+  "architecture — _bmad-output/initiative-rel-gastos-organizze/arch-epic-virada-ciclo-e-resiliencia-pluggy/arch-epic-virada-ciclo-e-resiliencia-pluggy.md, section Story seam contracts (E07-S2), Component and state flows and Invariants and decisions (AD-4, AD-7)"
+]
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Monitoramento proativo de saúde Pluggy, alerta no Telegram e higiene de logs HTTP"
+description = "Implementa leitura resiliente de GET /items/{itemId} com telemetria segura pluggy_item_health, anexa alerta conciso de sincronização Open Finance no rodapé do Telegram (07h/22h e sob demanda; nunca no :30 --sync-only) e elimina vazamentos em logs HTTP rebaixando httpx/httpcore para WARNING e removendo query strings em erros CallMeBot."
+verify = "GET /items/{itemId} classifica saúde de Santander AA e Itaú Azul com degradação graciosa e log pluggy_item_health sem itemId; alertas aparecem no rodapé do Telegram em 07h/22h e sob demanda (preservados sob compactação) e nunca no :30 --sync-only; httpx e httpcore operam em WARNING em main.py e run_cron.py; e erros CallMeBot/Pluggy não vazam CALLMEBOT_USER, itemId nem texto do relatório."
+covers = ["R10", "R11", "R12", "R13", "R14"]
+after = [2]
+hitl = false
+risk = "medium"
+references = [
+  "prd — _bmad-output/initiative-rel-gastos-organizze/prd-epic-virada-ciclo-e-resiliencia-pluggy/prd-epic-virada-ciclo-e-resiliencia-pluggy.md, section Requirements (E07-FR-08..10), Rules, edge cases and failure modes and Instrumentation (E07-M3, E07-M4)",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/ux-epic-virada-ciclo-e-resiliencia-pluggy.md",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-virada-ciclo-e-resiliencia-pluggy/EXPERIENCE.md#voice-and-tone",
+  "architecture — _bmad-output/initiative-rel-gastos-organizze/arch-epic-virada-ciclo-e-resiliencia-pluggy/arch-epic-virada-ciclo-e-resiliencia-pluggy.md, section Story seam contracts (E07-S3), Data schema and migrations, Invariants and decisions (AD-5, AD-6, AD-7) and Security, telemetry and verification plan"
+]
+refine = true

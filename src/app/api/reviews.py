@@ -96,6 +96,7 @@ def list_pending_reviews(session: Session = Depends(get_session)) -> PendingRevi
     Returns:
         Objeto `PendingReviewsResponse` com contagem, categorias e fila pendente.
     """
+    current_cycle_month = get_current_cycle_month()
     stmt = (
         select(Transaction)
         .where(_pending_cycle_filter())
@@ -108,6 +109,11 @@ def list_pending_reviews(session: Session = Depends(get_session)) -> PendingRevi
             id=tx.id,
             date=_ensure_utc(tx.date),
             invoice_date=_ensure_utc(tx.invoice_date),
+            invoice_month=(
+                f"{tx.invoice_date.year:04d}-{tx.invoice_date.month:02d}"
+                if tx.invoice_date is not None
+                else None
+            ),
             card_key=tx.card_key or "",
             card_label=CARD_LABELS.get(tx.card_key or "", tx.card_key or "Cartão"),
             description=tx.description,
@@ -125,6 +131,7 @@ def list_pending_reviews(session: Session = Depends(get_session)) -> PendingRevi
     return PendingReviewsResponse(
         status="success",
         pending_count=len(items),
+        current_cycle_month=current_cycle_month,
         categories=sorted(FALLBACK_LIMITS.keys()),
         items=items,
     )

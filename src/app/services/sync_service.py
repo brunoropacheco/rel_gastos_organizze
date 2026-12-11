@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -16,14 +17,18 @@ from src.app.services.pluggy_categories import (
     CARD_KEY_ITAU,
     CARD_KEY_SANTANDER,
     CARD_LABELS,
+    PLUGGY_SOURCES,
     REVIEW_STATUS_CONFIRMED,
+    REVIEW_STATUS_IGNORED,
     REVIEW_STATUS_PENDING,
     map_pluggy_category,
 )
 from src.app.services.pluggy_client import (
     PluggyClient,
+    PluggyItemHealth,
     PluggySyncError,
     amount_to_cents,
+    evaluate_item_health,
     extract_url_password,
     redact_secrets,
     select_credit_account,
@@ -68,6 +73,9 @@ class PluggySyncSummary:
     skipped_payments: int = 0
     skipped_phantoms: int = 0
     skipped_historical: int = 0
+    projected_early: int = 0
+    invoice_date_corrected: int = 0
+    item_health: list[PluggyItemHealth] = field(default_factory=list)
 
     def to_log_line(self, telegram_status: Optional[str] = None) -> str:
         """
@@ -89,7 +97,9 @@ class PluggySyncSummary:
             f"reconciled={self.reconciled} "
             f"skipped_payments={self.skipped_payments} "
             f"skipped_phantoms={self.skipped_phantoms} "
-            f"skipped_historical={self.skipped_historical}"
+            f"skipped_historical={self.skipped_historical} "
+            f"projected_early={self.projected_early} "
+            f"invoice_date_corrected={self.invoice_date_corrected}"
         )
         if telegram_status is not None:
             return f"{base} telegram={telegram_status}"
@@ -150,6 +160,76 @@ def add_one_month(month_str: str) -> str:
     if month == 12:
         return f"{year + 1:04d}-01"
     return f"{year:04d}-{month + 1:02d}"
+
+
+def subtract_one_month(month_str: str) -> str:
+    """
+    Retrocede uma competência `YYYY-MM` em exatamente um mês (tratando virada de ano).
+
+    Args:
+        month_str: Competência no formato `YYYY-MM`.
+
+    Returns:
+        Competência do mês anterior no formato `YYYY-MM` (ex.: `"2027-01"` -> `"2026-12"`).
+    """
+    year = int(month_str[:4])
+    month = int(month_str[5:7])
+    if month == 1:
+        return f"{year - 1:04d}-12"
+    return f"{year:04d}-{month - 1:02d}"
+
+
+def _parse_optional_pluggy_datetime(raw_date: Any) -> Optional[datetime]:
+    """
+    Tenta converter uma data ISO-8601 da API Pluggy para `datetime` UTC timezone-aware,
+    retornando `None` quando ausente ou inválida (sem aplicar fallback).
+
+    Args:
+        raw_date: String ISO-8601, `datetime` ou `None`.
+
+    Returns:
+        Instância `datetime` em UTC ou `None`.
+    """
+    if isinstance(raw_date, datetime):
+        if raw_date.tzinfo is None:
+            return raw_date.replace(tzinfo=timezone.utc)
+        return raw_date.astimezone(timezone.utc)
+
+    if isinstance(raw_date, str) and raw_date.strip():
+        cleaned = raw_date.strip()
+        if cleaned.endswith("Z"):
+            cleaned = f"{cleaned[:-1]}+00:00"
+        try:
+            parsed = datetime.fromisoformat(cleaned)
+            if parsed.tzinfo is None:
+                return parsed.replace(tzinfo=timezone.utc)
+            return parsed.astimezone(timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def compute_santander_pending_invoice_month(
+    tx_date: datetime,
+    card_open_month: str,
+) -> str:
+    """
+    Calcula a competência preliminar (`YYYY-MM`) para uma transação `PENDING`
+    (`billId is None`) do Santander AA aplicando o corte real do dia 8 em BRT (`UTC-3`),
+    respeitando o piso `card_open_month` para jamais alocar em fatura já fechada.
+
+    Args:
+        tx_date: Data/hora da transação (timezone-aware UTC ou naive interpretada como UTC).
+        card_open_month: Competência aberta do cartão derivada de `/bills` (`YYYY-MM`).
+
+    Returns:
+        Competência preliminar `YYYY-MM` (`max(card_open_month, tx_cycle_month)`).
+    """
+    aware_dt = tx_date.replace(tzinfo=timezone.utc) if tx_date.tzinfo is None else tx_date
+    brt_date = aware_dt.astimezone(BRT).date()
+    base_month = f"{brt_date.year:04d}-{brt_date.month:02d}"
+    tx_cycle_month = base_month if brt_date.day <= 8 else add_one_month(base_month)
+    return max(card_open_month, tx_cycle_month)
 
 
 def month_to_invoice_datetime(month_str: str) -> datetime:
@@ -399,41 +479,46 @@ def _find_matching_projection(
 def _find_previous_confirmed_installment(
     session: Session,
     *,
-    prev_tx_id: str,
+    prev_tx_id: Optional[str],
     card_key: str,
     prev_installment: int,
     total_installments: int,
     merchant_key: str,
     amount_cents: int,
+    prev_invoice_month: Optional[str] = None,
 ) -> Optional[Transaction]:
     """
     Busca no banco a parcela anterior confirmada correspondente para herança de
-    categoria e status na projeção da parcela seguinte do Santander AA.
+    categoria e status na projeção da parcela seguinte do Santander AA, suportando
+    tanto lookup exato por `external_id` quanto fallback sem restrição de
+    `external_id IS NULL` (cobrindo trocas de ID entre `PENDING` e `POSTED`).
 
     Args:
         session: Sessão síncrona do SQLModel.
-        prev_tx_id: UUID Pluggy da parcela anterior na última fatura fechada.
+        prev_tx_id: UUID Pluggy opcional da parcela anterior na última fatura fechada.
         card_key: Chave do cartão (`santander_aa`).
         prev_installment: Número da parcela anterior (`N`).
         total_installments: Total de parcelas (`T`).
         merchant_key: Estabelecimento normalizado.
         amount_cents: Valor em centavos da parcela anterior para desempate.
+        prev_invoice_month: Competência `YYYY-MM` preferencial da parcela anterior.
 
     Returns:
         Registro `Transaction` confirmado encontrado ou `None`.
     """
-    by_ext = session.exec(
-        select(Transaction).where(Transaction.external_id == prev_tx_id)
-    ).first()
-    if by_ext is not None:
-        return by_ext if by_ext.review_status == REVIEW_STATUS_CONFIRMED else None
+    if prev_tx_id:
+        by_ext = session.exec(
+            select(Transaction).where(Transaction.external_id == prev_tx_id)
+        ).first()
+        if by_ext is not None:
+            return by_ext if by_ext.review_status == REVIEW_STATUS_CONFIRMED else None
 
     stmt = select(Transaction).where(
         Transaction.card_key == card_key,
+        Transaction.source.in_(PLUGGY_SOURCES),
         Transaction.installment == prev_installment,
         Transaction.total_installments == total_installments,
         Transaction.review_status == REVIEW_STATUS_CONFIRMED,
-        Transaction.external_id.is_(None),
     )
     candidates = [
         tx
@@ -443,7 +528,192 @@ def _find_previous_confirmed_installment(
     ]
     if not candidates:
         return None
-    return min(candidates, key=lambda t: (abs(t.amount_cents - amount_cents), -(t.id or 0)))
+
+    prev_month_dt = month_to_invoice_datetime(prev_invoice_month) if prev_invoice_month else None
+    return min(
+        candidates,
+        key=lambda t: (
+            0 if (prev_month_dt is not None and _same_invoice_month(t.invoice_date, prev_month_dt)) else 1,
+            abs(t.amount_cents - amount_cents),
+            -(t.id or 0),
+        ),
+    )
+
+
+def _load_target_month_installments(
+    session: Session,
+    *,
+    card_key: str,
+    target_invoice_date: datetime,
+) -> tuple[list[Transaction], list[Transaction]]:
+    """
+    Carrega as parcelas reais e as parcelas projetadas já existentes no mês-alvo
+    para suportar deduplicação forte em 3 camadas com pareamento 1-para-1.
+
+    Args:
+        session: Sessão síncrona do SQLModel.
+        card_key: Chave do cartão (`santander_aa`).
+        target_invoice_date: Data canônica da fatura-alvo.
+
+    Returns:
+        Tupla `(real_target_installments, projected_target_installments)`.
+    """
+    rows = [
+        tx
+        for tx in session.exec(
+            select(Transaction).where(
+                Transaction.card_key == card_key,
+                Transaction.source.in_(PLUGGY_SOURCES),
+                Transaction.installment.is_not(None),
+                Transaction.total_installments.is_not(None),
+            )
+        ).all()
+        if _same_invoice_month(tx.invoice_date, target_invoice_date)
+    ]
+    reals = [tx for tx in rows if not tx.is_projected]
+    projected = [tx for tx in rows if tx.is_projected]
+    return reals, projected
+
+
+def _project_installment_if_missing(
+    session: Session,
+    *,
+    card_key: str,
+    target_month: str,
+    target_invoice_date: datetime,
+    projection_key: str,
+    description: str,
+    merchant_key: str,
+    next_inst: int,
+    total_inst: int,
+    cents: int,
+    pluggy_category: Optional[str],
+    inherited_category: Optional[str],
+    inherited_suggested: Optional[str],
+    inherited_reviewed_at: Optional[datetime],
+    is_confirmed_inheritance: bool,
+    real_target_installments: list[Transaction],
+    projected_target_installments: list[Transaction],
+    paired_real_ids: set[int],
+    paired_projected_ids: set[int],
+    counters: dict[str, int],
+    is_early: bool = False,
+) -> bool:
+    """
+    Insere uma parcela projetada `N+1/T` em `target_month` apenas quando passa pelas
+    3 camadas de deduplicação: (1) `projection_key` exata, (2) parcela real 1-para-1
+    no mês-alvo e (3) projeção existente 1-para-1 no mês-alvo.
+
+    Args:
+        session: Sessão síncrona do SQLModel.
+        card_key: Chave do cartão (`santander_aa`).
+        target_month: Competência alvo (`YYYY-MM`).
+        target_invoice_date: Data canônica da fatura alvo.
+        projection_key: Chave única determinística da projeção.
+        description: Descrição da transação original.
+        merchant_key: Estabelecimento normalizado sem sufixo `XX/YY`.
+        next_inst: Número da parcela projetada (`N+1`).
+        total_inst: Total de parcelas (`T`).
+        cents: Valor em centavos positivos da parcela.
+        pluggy_category: Categoria bruta Pluggy da parcela fonte.
+        inherited_category: Categoria herdada quando a anterior está confirmada.
+        inherited_suggested: Sugestão original herdada ou `None`.
+        inherited_reviewed_at: Timestamp de revisão herdado ou `None`.
+        is_confirmed_inheritance: `True` quando nasce `confirmada`; `False` para `pendente`.
+        real_target_installments: Parcelas reais existentes em `target_month`.
+        projected_target_installments: Parcelas projetadas existentes em `target_month`.
+        paired_real_ids: IDs de parcelas reais já pareadas nesta execução.
+        paired_projected_ids: IDs de projeções já pareadas nesta execução.
+        counters: Dicionário mutável de contadores do cartão.
+        is_early: Indica se a projeção veio da etapa antecipada (Etapa 2B).
+
+    Returns:
+        `True` se uma nova projeção foi inserida; `False` se já estava coberta.
+    """
+    # Camada 1: idempotência por projection_key exata.
+    existing_proj = session.exec(
+        select(Transaction).where(Transaction.projection_key == projection_key)
+    ).first()
+    if existing_proj is not None:
+        if existing_proj.id is not None:
+            paired_projected_ids.add(existing_proj.id)
+        return False
+
+    # Camada 2: parcela real correspondente já presente no mês-alvo (1-para-1).
+    matching_reals = [
+        tx
+        for tx in real_target_installments
+        if (tx.id not in paired_real_ids)
+        and tx.installment == next_inst
+        and tx.total_installments == total_inst
+        and normalize_merchant_key(tx.description) == merchant_key
+        and _amounts_compatible(tx.amount_cents, cents)
+    ]
+    if matching_reals:
+        best_real = min(matching_reals, key=lambda t: (abs(t.amount_cents - cents), t.id or 0))
+        if best_real.id is not None:
+            paired_real_ids.add(best_real.id)
+        return False
+
+    # Camada 3: projeção já existente no mês-alvo (ex.: projeção antecipada vs. /bills).
+    matching_projected = [
+        tx
+        for tx in projected_target_installments
+        if (tx.id not in paired_projected_ids)
+        and tx.installment == next_inst
+        and tx.total_installments == total_inst
+        and normalize_merchant_key(tx.description) == merchant_key
+        and _amounts_compatible(tx.amount_cents, cents)
+    ]
+    if matching_projected:
+        best_proj = min(matching_projected, key=lambda t: (abs(t.amount_cents - cents), t.id or 0))
+        if best_proj.id is not None:
+            paired_projected_ids.add(best_proj.id)
+        return False
+
+    if is_confirmed_inheritance and inherited_category:
+        review_status = REVIEW_STATUS_CONFIRMED
+        category_name = inherited_category
+        suggested_category = inherited_suggested or inherited_category
+        reviewed_at = inherited_reviewed_at or datetime.now(timezone.utc)
+        counters["projected_confirmed"] += 1
+    else:
+        suggested = inherited_suggested or map_pluggy_category(pluggy_category)
+        review_status = REVIEW_STATUS_PENDING
+        category_name = suggested
+        suggested_category = suggested
+        reviewed_at = None
+        counters["projected_pending"] += 1
+
+    if is_early:
+        counters["projected_early"] += 1
+
+    proj_hash = f"proj:{hashlib.sha256(projection_key.encode('utf-8')).hexdigest()}"
+    projected_tx = Transaction(
+        description=description,
+        amount_cents=cents,
+        date=target_invoice_date,
+        invoice_date=target_invoice_date,
+        hash_signature=proj_hash,
+        external_id=None,
+        projection_key=projection_key,
+        card_key=card_key,
+        installment=next_inst,
+        total_installments=total_inst,
+        pluggy_category=pluggy_category,
+        suggested_category=suggested_category,
+        category_name=category_name,
+        review_status=review_status,
+        is_projected=True,
+        source="pluggy_projected",
+        reviewed_at=reviewed_at,
+    )
+    session.add(projected_tx)
+    session.flush()
+    projected_target_installments.append(projected_tx)
+    if projected_tx.id is not None:
+        paired_projected_ids.add(projected_tx.id)
+    return True
 
 
 def _sync_single_card(
@@ -453,10 +723,13 @@ def _sync_single_card(
     bills: list[dict[str, Any]],
     transactions: list[dict[str, Any]],
     current_cycle_month: str,
+    reference_date: Optional[date] = None,
 ) -> dict[str, int]:
     """
-    Processa faturas e transações de um único cartão aplicando descarte, recorte
-    temporal, upsert imutável pós-revisão, promoção in-place e projeção Santander.
+    Processa faturas e transações de um único cartão aplicando descarte, corte real
+    do dia 8 BRT no Santander AA, janela de reconciliação de `prev_cycle_month` com
+    anti-backfill, upsert imutável pós-revisão, promoção in-place e projeção
+    resiliente (pós-`/bills` + antecipada com deduplicação em 3 camadas).
 
     Args:
         session: Sessão síncrona do SQLModel (commit/rollback gerenciados pelo chamador).
@@ -464,6 +737,7 @@ def _sync_single_card(
         bills: Faturas fechadas retornadas por `GET /bills`.
         transactions: Transações retornadas por `GET /v2/transactions`.
         current_cycle_month: Competência atual (`YYYY-MM`) pela regra do dia 10 em BRT.
+        reference_date: Data de referência opcional em BRT para janela dos dias 9 e 10.
 
     Returns:
         Dicionário com contagens operacionais do cartão.
@@ -476,14 +750,17 @@ def _sync_single_card(
         "skipped_payments": 0,
         "skipped_phantoms": 0,
         "skipped_historical": 0,
+        "projected_early": 0,
+        "invoice_date_corrected": 0,
     }
 
     bills_by_id: dict[str, dict[str, Any]] = {
         str(bill["id"]): bill for bill in bills if bill.get("id") is not None
     }
     last_bill_id, card_open_month = compute_card_open_month(bills, current_cycle_month)
+    prev_cycle_month = subtract_one_month(current_cycle_month)
 
-    # 1. Ingestão das transações reais da fatura atual e futuras
+    # 1. Ingestão das transações reais da fatura atual, futuras e janela prev_cycle_month
     for raw_tx in transactions:
         external_id = str(raw_tx.get("id") or "").strip()
         if not external_id:
@@ -492,13 +769,16 @@ def _sync_single_card(
         metadata = extract_credit_card_metadata(raw_tx)
         raw_bill_id = metadata.get("billId")
         bill_id = str(raw_bill_id) if raw_bill_id is not None and str(raw_bill_id).strip() else None
+        is_prev_cycle_bill = False
 
         if bill_id is not None:
             bill = bills_by_id.get(bill_id)
             bill_month = extract_month(bill.get("dueDate")) if bill else extract_month(raw_tx.get("date"))
-            if bill_month and bill_month < current_cycle_month:
+            if bill_month and bill_month < prev_cycle_month:
                 counters["skipped_historical"] += 1
                 continue
+            if bill_month and bill_month == prev_cycle_month:
+                is_prev_cycle_bill = True
             invoice_month = bill_month or card_open_month
         else:
             if is_phantom_transaction(raw_tx):
@@ -512,9 +792,16 @@ def _sync_single_card(
                 else:
                     invoice_month = card_open_month
             else:
-                # No Santander AA, lançamentos PENDING são alocados ao mês aberto do cartão,
-                # ignorando billForecastDate que frequentemente aponta para o mês anterior.
-                invoice_month = card_open_month
+                # No Santander AA, PENDING aplica corte real do dia 8 em BRT
+                # (respeitando piso card_open_month); data ausente cai direto em card_open_month.
+                parsed_pending_dt = _parse_optional_pluggy_datetime(raw_tx.get("date"))
+                if parsed_pending_dt is not None:
+                    invoice_month = compute_santander_pending_invoice_month(
+                        parsed_pending_dt,
+                        card_open_month,
+                    )
+                else:
+                    invoice_month = card_open_month
 
         if bill_id is not None and is_phantom_transaction(raw_tx):
             counters["skipped_phantoms"] += 1
@@ -540,6 +827,8 @@ def _sync_single_card(
         ).first()
 
         if existing_tx is not None:
+            if bill_id is not None and not _same_invoice_month(existing_tx.invoice_date, invoice_date):
+                counters["invoice_date_corrected"] += 1
             # Atualiza metadados sem nunca violar imutabilidade de revisão/sugestão.
             existing_tx.invoice_date = invoice_date
             existing_tx.date = tx_date
@@ -587,6 +876,12 @@ def _sync_single_card(
                 counters["reconciled"] += 1
                 continue
 
+        # Regra anti-backfill (E07-OQ-2): transações inéditas de prev_cycle_month não
+        # são inseridas como pendentes para evitar pendências órfãs invisíveis em /revisao.
+        if is_prev_cycle_bill:
+            counters["skipped_historical"] += 1
+            continue
+
         suggested = map_pluggy_category(pluggy_category)
         new_tx = Transaction(
             description=description,
@@ -611,121 +906,156 @@ def _sync_single_card(
         counters["inserted_pending"] += 1
 
     # 2. Projeção de parcelas recorrentes N+1/T somente no Santander AA
-    if spec.enable_projection and last_bill_id is not None:
-        open_invoice_date = month_to_invoice_datetime(card_open_month)
+    if spec.enable_projection:
+        ref_date = reference_date or datetime.now(BRT).date()
+        next_cycle_month = add_one_month(current_cycle_month)
 
-        # Transações reais já presentes no mês aberto disponíveis para pareamento 1-para-1.
-        real_open_installments = [
-            tx
-            for tx in session.exec(
-                select(Transaction).where(
-                    Transaction.card_key == spec.card_key,
-                    Transaction.is_projected == False,  # noqa: E712
-                    Transaction.installment.is_not(None),
-                    Transaction.total_installments.is_not(None),
-                )
-            ).all()
-            if _same_invoice_month(tx.invoice_date, open_invoice_date)
-        ]
-        paired_real_ids: set[int] = set()
-
-        for prev_tx in transactions:
-            metadata = extract_credit_card_metadata(prev_tx)
-            if str(metadata.get("billId") or "") != last_bill_id:
-                continue
-            if is_phantom_transaction(prev_tx):
-                continue
-
-            inst_num = _parse_optional_int(metadata.get("installmentNumber"))
-            total_inst = _parse_optional_int(metadata.get("totalInstallments"))
-            if inst_num is None or total_inst is None or not (1 <= inst_num < total_inst):
-                continue
-
-            cents = amount_to_cents(prev_tx.get("amount"))
-            if cents is None or cents <= 0:
-                continue
-            if is_bill_payment_transaction(prev_tx, cents):
-                continue
-
-            prev_tx_id = str(prev_tx.get("id") or "").strip()
-            if not prev_tx_id:
-                continue
-
-            next_inst = inst_num + 1
-            description = str(prev_tx.get("description") or "(sem descrição)").strip()[:255]
-            merchant_key = normalize_merchant_key(description)
-            projection_key = f"{spec.card_key}|{prev_tx_id}|{next_inst}/{total_inst}|{card_open_month}"
-
-            # Idempotência: se a projeção já existe no banco, não duplicar.
-            existing_proj = session.exec(
-                select(Transaction).where(Transaction.projection_key == projection_key)
-            ).first()
-            if existing_proj is not None:
-                continue
-
-            # Evita duplicar se uma parcela real correspondente já chegou no mês aberto.
-            matching_reals = [
-                tx
-                for tx in real_open_installments
-                if (tx.id not in paired_real_ids)
-                and tx.installment == next_inst
-                and tx.total_installments == total_inst
-                and normalize_merchant_key(tx.description) == merchant_key
-                and _amounts_compatible(tx.amount_cents, cents)
-            ]
-            if matching_reals:
-                best_real = min(matching_reals, key=lambda t: (abs(t.amount_cents - cents), t.id or 0))
-                if best_real.id is not None:
-                    paired_real_ids.add(best_real.id)
-                continue
-
-            prev_confirmed = _find_previous_confirmed_installment(
+        # Etapa 2A: projeção oficial pós-/bills para card_open_month (>= current_cycle_month)
+        if last_bill_id is not None and card_open_month >= current_cycle_month:
+            open_invoice_date = month_to_invoice_datetime(card_open_month)
+            prev_invoice_month = subtract_one_month(card_open_month)
+            real_open, projected_open = _load_target_month_installments(
                 session,
-                prev_tx_id=prev_tx_id,
                 card_key=spec.card_key,
-                prev_installment=inst_num,
-                total_installments=total_inst,
-                merchant_key=merchant_key,
-                amount_cents=cents,
+                target_invoice_date=open_invoice_date,
             )
+            paired_real_ids: set[int] = set()
+            paired_projected_ids: set[int] = set()
 
-            pluggy_category = str(prev_tx.get("category") or "").strip()[:100] or None
-            if prev_confirmed is not None and prev_confirmed.category_name:
-                review_status = REVIEW_STATUS_CONFIRMED
-                category_name = prev_confirmed.category_name
-                suggested_category = prev_confirmed.suggested_category or prev_confirmed.category_name
-                reviewed_at = prev_confirmed.reviewed_at or datetime.now(timezone.utc)
-                counters["projected_confirmed"] += 1
-            else:
-                suggested = map_pluggy_category(pluggy_category)
-                review_status = REVIEW_STATUS_PENDING
-                category_name = suggested
-                suggested_category = suggested
-                reviewed_at = None
-                counters["projected_pending"] += 1
+            for prev_tx in transactions:
+                metadata = extract_credit_card_metadata(prev_tx)
+                if str(metadata.get("billId") or "") != last_bill_id:
+                    continue
+                if is_phantom_transaction(prev_tx):
+                    continue
 
-            proj_hash = f"proj:{hashlib.sha256(projection_key.encode('utf-8')).hexdigest()}"
-            projected_tx = Transaction(
-                description=description,
-                amount_cents=cents,
-                date=open_invoice_date,
-                invoice_date=open_invoice_date,
-                hash_signature=proj_hash,
-                external_id=None,
-                projection_key=projection_key,
+                inst_num = _parse_optional_int(metadata.get("installmentNumber"))
+                total_inst = _parse_optional_int(metadata.get("totalInstallments"))
+                if inst_num is None or total_inst is None or not (1 <= inst_num < total_inst):
+                    continue
+
+                cents = amount_to_cents(prev_tx.get("amount"))
+                if cents is None or cents <= 0:
+                    continue
+                if is_bill_payment_transaction(prev_tx, cents):
+                    continue
+
+                prev_tx_id = str(prev_tx.get("id") or "").strip()
+                if not prev_tx_id:
+                    continue
+
+                next_inst = inst_num + 1
+                description = str(prev_tx.get("description") or "(sem descrição)").strip()[:255]
+                merchant_key = normalize_merchant_key(description)
+                projection_key = f"{spec.card_key}|{prev_tx_id}|{next_inst}/{total_inst}|{card_open_month}"
+
+                prev_confirmed = _find_previous_confirmed_installment(
+                    session,
+                    prev_tx_id=prev_tx_id,
+                    card_key=spec.card_key,
+                    prev_installment=inst_num,
+                    total_installments=total_inst,
+                    merchant_key=merchant_key,
+                    amount_cents=cents,
+                    prev_invoice_month=prev_invoice_month,
+                )
+                pluggy_category = str(prev_tx.get("category") or "").strip()[:100] or None
+
+                _project_installment_if_missing(
+                    session,
+                    card_key=spec.card_key,
+                    target_month=card_open_month,
+                    target_invoice_date=open_invoice_date,
+                    projection_key=projection_key,
+                    description=description,
+                    merchant_key=merchant_key,
+                    next_inst=next_inst,
+                    total_inst=total_inst,
+                    cents=cents,
+                    pluggy_category=pluggy_category,
+                    inherited_category=prev_confirmed.category_name if prev_confirmed else None,
+                    inherited_suggested=prev_confirmed.suggested_category if prev_confirmed else None,
+                    inherited_reviewed_at=prev_confirmed.reviewed_at if prev_confirmed else None,
+                    is_confirmed_inheritance=bool(prev_confirmed and prev_confirmed.category_name),
+                    real_target_installments=real_open,
+                    projected_target_installments=projected_open,
+                    paired_real_ids=paired_real_ids,
+                    paired_projected_ids=paired_projected_ids,
+                    counters=counters,
+                    is_early=False,
+                )
+
+        # Etapa 2B: projeção antecipada a partir do PostgreSQL (atraso /bills ou dias 9-10 BRT)
+        early_targets: list[tuple[str, str]] = []
+        if card_open_month < current_cycle_month:
+            early_targets.append((prev_cycle_month, current_cycle_month))
+        if ref_date.day in (9, 10) and card_open_month < next_cycle_month:
+            early_targets.append((current_cycle_month, next_cycle_month))
+
+        for source_month, target_month in early_targets:
+            source_invoice_date = month_to_invoice_datetime(source_month)
+            target_invoice_date = month_to_invoice_datetime(target_month)
+            real_target, projected_target = _load_target_month_installments(
+                session,
                 card_key=spec.card_key,
-                installment=next_inst,
-                total_installments=total_inst,
-                pluggy_category=pluggy_category,
-                suggested_category=suggested_category,
-                category_name=category_name,
-                review_status=review_status,
-                is_projected=True,
-                source="pluggy_projected",
-                reviewed_at=reviewed_at,
+                target_invoice_date=target_invoice_date,
             )
-            session.add(projected_tx)
-            session.flush()
+            paired_real_ids_early: set[int] = set()
+            paired_projected_ids_early: set[int] = set()
+
+            source_rows = [
+                tx
+                for tx in session.exec(
+                    select(Transaction)
+                    .where(
+                        Transaction.card_key == spec.card_key,
+                        Transaction.source.in_(PLUGGY_SOURCES),
+                        Transaction.installment.is_not(None),
+                        Transaction.total_installments.is_not(None),
+                        Transaction.amount_cents > 0,
+                        Transaction.review_status != REVIEW_STATUS_IGNORED,
+                    )
+                    .order_by(Transaction.id.asc())
+                ).all()
+                if _same_invoice_month(tx.invoice_date, source_invoice_date)
+                and tx.installment is not None
+                and tx.total_installments is not None
+                and 1 <= tx.installment < tx.total_installments
+            ]
+
+            for source_tx in source_rows:
+                next_inst = int(source_tx.installment) + 1
+                total_inst = int(source_tx.total_installments)
+                source_ref_id = source_tx.external_id or f"db:{source_tx.id}"
+                projection_key = f"{spec.card_key}|{source_ref_id}|{next_inst}/{total_inst}|{target_month}"
+                merchant_key = normalize_merchant_key(source_tx.description)
+                is_confirmed = bool(
+                    source_tx.review_status == REVIEW_STATUS_CONFIRMED and source_tx.category_name
+                )
+
+                _project_installment_if_missing(
+                    session,
+                    card_key=spec.card_key,
+                    target_month=target_month,
+                    target_invoice_date=target_invoice_date,
+                    projection_key=projection_key,
+                    description=source_tx.description,
+                    merchant_key=merchant_key,
+                    next_inst=next_inst,
+                    total_inst=total_inst,
+                    cents=source_tx.amount_cents,
+                    pluggy_category=source_tx.pluggy_category,
+                    inherited_category=source_tx.category_name if is_confirmed else None,
+                    inherited_suggested=source_tx.suggested_category,
+                    inherited_reviewed_at=source_tx.reviewed_at if is_confirmed else None,
+                    is_confirmed_inheritance=is_confirmed,
+                    real_target_installments=real_target,
+                    projected_target_installments=projected_target,
+                    paired_real_ids=paired_real_ids_early,
+                    paired_projected_ids=paired_projected_ids_early,
+                    counters=counters,
+                    is_early=True,
+                )
 
     return counters
 
@@ -763,7 +1093,8 @@ def _build_card_specs() -> list[CardSyncSpec]:
 
 def _runtime_secrets() -> tuple[str, ...]:
     """
-    Reúne os segredos configurados na aplicação para sanitização defensiva de logs.
+    Reúne os segredos configurados na aplicação (incluindo `itemId`s Pluggy) para
+    sanitização defensiva de logs e exceções.
 
     Args:
         Nenhum.
@@ -774,8 +1105,136 @@ def _runtime_secrets() -> tuple[str, ...]:
     return (
         settings.pluggy_client_secret,
         settings.webhook_api_key,
+        settings.pluggy_item_id_santander,
+        settings.pluggy_item_id_itau,
         extract_url_password(settings.database_url),
     )
+
+
+def _log_item_health(health: PluggyItemHealth) -> None:
+    """
+    Registra a telemetria estruturada segura `pluggy_item_health` sem expor `itemId`
+    nem credenciais.
+
+    Args:
+        health: Snapshot de saúde avaliado de um cartão monitorado.
+
+    Returns:
+        None.
+    """
+    stale_str = f"{health.stale_hours:.1f}" if health.stale_hours is not None else "none"
+    exec_str = health.execution_status or "none"
+    logger.info(
+        "pluggy_item_health card=%s status=%s execution_status=%s stale_hours=%s alert=%s",
+        health.card_key,
+        health.status,
+        exec_str,
+        stale_str,
+        str(health.is_alert).lower(),
+    )
+
+
+async def _collect_single_card_health(
+    active_client: PluggyClient,
+    spec: CardSyncSpec,
+    *,
+    secrets: tuple[str, ...],
+    now_utc: Optional[datetime] = None,
+) -> Optional[PluggyItemHealth]:
+    """
+    Consulta `GET /items/{itemId}` de um cartão com degradação graciosa, registrando
+    `pluggy_item_health` em sucesso ou warning sanitizado em falha sem interromper o fluxo.
+
+    Args:
+        active_client: Instância autenticada de `PluggyClient`.
+        spec: Especificação do cartão monitorado.
+        secrets: Tupla de segredos para redação defensiva.
+        now_utc: Timestamp UTC de referência opcional.
+
+    Returns:
+        `PluggyItemHealth` quando obtido com sucesso, ou `None` em falha degradada.
+    """
+    try:
+        raw_item = await active_client.fetch_item(spec.item_id)
+    except Exception as exc:
+        safe_msg = redact_secrets(str(exc), (*secrets, spec.item_id))
+        logger.warning(
+            "Falha ao consultar saúde do item Pluggy para %s: %s",
+            spec.card_key,
+            safe_msg,
+        )
+        return None
+
+    health = evaluate_item_health(
+        raw_item,
+        card_key=spec.card_key,
+        card_label=spec.card_label,
+        now_utc=now_utc,
+    )
+    _log_item_health(health)
+    return health
+
+
+async def fetch_cards_health(
+    *,
+    client: Optional[PluggyClient] = None,
+    now_utc: Optional[datetime] = None,
+    timeout: float = 5.0,
+) -> list[PluggyItemHealth]:
+    """
+    Consulta read-only e com degradação graciosa de `GET /items/{itemId}` para
+    `Santander AA` e `Itaú Azul`, usada pelo disparo sob demanda (`POST /api/reports/telegram`).
+    Em caso de falha de autenticação ou rede, registra warning sanitizado e retorna
+    os itens obtidos (ou lista vazia), sem jamais impedir o envio do relatório financeiro.
+
+    Args:
+        client: Instância opcional de `PluggyClient` (útil em testes).
+        now_utc: Timestamp UTC de referência opcional.
+        timeout: Timeout máximo em segundos por chamada (padrão `5.0`).
+
+    Returns:
+        Lista de `PluggyItemHealth` obtidos com sucesso.
+    """
+    card_specs = _build_card_specs()
+    secrets = _runtime_secrets()
+    owns_client = client is None
+    active_client = client or PluggyClient(
+        client_id=settings.pluggy_client_id,
+        client_secret=settings.pluggy_client_secret,
+        base_url=settings.pluggy_api_base_url,
+        timeout=timeout,
+        max_retries=0,
+        extra_secrets=secrets,
+    )
+
+    try:
+        try:
+            await active_client.authenticate()
+        except Exception as exc:
+            safe_msg = redact_secrets(str(exc), secrets)
+            logger.warning("Falha ao autenticar no Pluggy para checar saúde dos cartões: %s", safe_msg)
+            return []
+
+        results = await asyncio.gather(
+            *(
+                _collect_single_card_health(
+                    active_client,
+                    spec,
+                    secrets=secrets,
+                    now_utc=now_utc,
+                )
+                for spec in card_specs
+            ),
+            return_exceptions=True,
+        )
+        health_list: list[PluggyItemHealth] = []
+        for item in results:
+            if isinstance(item, PluggyItemHealth):
+                health_list.append(item)
+        return health_list
+    finally:
+        if owns_client:
+            await active_client.aclose()
 
 
 async def run_sync_and_reconcile(
@@ -787,8 +1246,9 @@ async def run_sync_and_reconcile(
 ) -> PluggySyncSummary:
     """
     Sincroniza faturas e transações dos cartões Santander AA e Itaú Azul via API
-    pessoal do Meu Pluggy, com rollback isolado por cartão, sanitização de segredos
-    e registro da telemetria estruturada `pluggy_sync_summary`.
+    pessoal do Meu Pluggy, coleta saúde operacional de cada item (`GET /items/{id}`),
+    aplica rollback isolado por cartão, sanitiza segredos e registra a telemetria
+    estruturada `pluggy_sync_summary`.
 
     Args:
         session: Sessão síncrona ativa do SQLModel.
@@ -798,7 +1258,7 @@ async def run_sync_and_reconcile(
             varredura (`run_cron.py` usa `False` para emitir o log final único já com `telegram=`).
 
     Returns:
-        Instância de `PluggySyncSummary` contendo status e contagens operacionais.
+        Instância de `PluggySyncSummary` contendo status, contagens e `item_health`.
     """
     summary = PluggySyncSummary()
     current_cycle_month = get_current_cycle_month(reference_date)
@@ -810,10 +1270,7 @@ async def run_sync_and_reconcile(
         client_id=settings.pluggy_client_id,
         client_secret=settings.pluggy_client_secret,
         base_url=settings.pluggy_api_base_url,
-        extra_secrets=(
-            settings.webhook_api_key,
-            extract_url_password(settings.database_url),
-        ),
+        extra_secrets=secrets,
     )
 
     try:
@@ -829,6 +1286,15 @@ async def run_sync_and_reconcile(
             return summary
 
         for spec in card_specs:
+            # Coleta isolada de saúde do item (nunca interrompe o sync de contas/transações).
+            health = await _collect_single_card_health(
+                active_client,
+                spec,
+                secrets=secrets,
+            )
+            if health is not None:
+                summary.item_health.append(health)
+
             try:
                 accounts = await active_client.fetch_credit_accounts(spec.item_id)
                 selected_account = select_credit_account(
@@ -852,6 +1318,7 @@ async def run_sync_and_reconcile(
                     bills=bills,
                     transactions=transactions,
                     current_cycle_month=current_cycle_month,
+                    reference_date=reference_date,
                 )
                 session.commit()
 
@@ -863,6 +1330,8 @@ async def run_sync_and_reconcile(
                 summary.skipped_payments += card_counters["skipped_payments"]
                 summary.skipped_phantoms += card_counters["skipped_phantoms"]
                 summary.skipped_historical += card_counters["skipped_historical"]
+                summary.projected_early += card_counters["projected_early"]
+                summary.invoice_date_corrected += card_counters["invoice_date_corrected"]
             except Exception as exc:
                 session.rollback()
                 safe_msg = redact_secrets(str(exc), secrets)

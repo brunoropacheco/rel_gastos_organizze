@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Literal, Optional
 from urllib.parse import urlsplit
 
 import httpx
@@ -17,6 +19,178 @@ DEFAULT_RETRY_DELAY_SECONDS = 0.5
 MAX_TRANSACTION_PAGES = 50
 MAX_BILLS_PAGES = 20
 RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
+
+DEFAULT_STALE_THRESHOLD_HOURS: float = 24.0
+HEALTHY_ITEM_STATUSES: frozenset[str] = frozenset({"UPDATED", "UPDATING"})
+AUTH_ERROR_ITEM_STATUSES: frozenset[str] = frozenset(
+    {
+        "LOGIN_ERROR",
+        "WAITING_USER_INPUT",
+        "USER_INPUT_TIMEOUT",
+        "CONSENT_EXPIRED",
+    }
+)
+AUTH_ERROR_EXECUTION_STATUSES: frozenset[str] = frozenset(
+    {
+        "LOGIN_ERROR",
+        "WAITING_USER_INPUT",
+        "USER_INPUT_TIMEOUT",
+        "INVALID_CREDENTIALS",
+        "ACCOUNT_LOCKED",
+        "CONSENT_EXPIRED",
+    }
+)
+ERROR_EXECUTION_STATUSES: frozenset[str] = AUTH_ERROR_EXECUTION_STATUSES | frozenset(
+    {
+        "ERROR",
+        "OUTDATED",
+        "SITE_NOT_AVAILABLE",
+        "CONNECTION_ERROR",
+        "MERGE_ERROR",
+    }
+)
+
+
+@dataclass(frozen=True)
+class PluggyItemHealth:
+    """Snapshot sanitizado da saúde de um item bancário no Meu Pluggy (sem `itemId`)."""
+
+    card_key: str
+    card_label: str
+    status: str
+    execution_status: Optional[str]
+    last_updated_at: Optional[datetime]
+    stale_hours: Optional[float]
+    is_alert: bool
+    alert_reason: Optional[Literal["auth_error", "stale", "unavailable"]]
+
+
+def _parse_iso_utc(raw_value: Any) -> Optional[datetime]:
+    """
+    Converte uma data ISO-8601 da Pluggy para `datetime` timezone-aware em UTC.
+
+    Args:
+        raw_value: String ISO-8601, `datetime` ou `None`.
+
+    Returns:
+        Instância `datetime` em UTC ou `None` quando ausente/inválida.
+    """
+    if isinstance(raw_value, datetime):
+        if raw_value.tzinfo is None:
+            return raw_value.replace(tzinfo=timezone.utc)
+        return raw_value.astimezone(timezone.utc)
+    if not isinstance(raw_value, str) or not raw_value.strip():
+        return None
+    cleaned = raw_value.strip()
+    if cleaned.endswith("Z"):
+        cleaned = f"{cleaned[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(cleaned)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def evaluate_item_health(
+    raw_item: dict[str, Any],
+    *,
+    card_key: str,
+    card_label: str,
+    now_utc: Optional[datetime] = None,
+    stale_threshold_hours: float = DEFAULT_STALE_THRESHOLD_HOURS,
+) -> PluggyItemHealth:
+    """
+    Classifica a saúde operacional de um item bancário a partir do payload de
+    `GET /items/{itemId}`. Precedência: (1) `auth_error` -> (2) status ou
+    `executionStatus` não saudável (`unavailable`) -> (3) `lastUpdatedAt`
+    ausente/inválido (`unavailable`) -> (4) `stale_hours > stale_threshold_hours`
+    (`stale`) -> (5) saudável.
+
+    Args:
+        raw_item: Dicionário JSON retornado por `GET /items/{itemId}`.
+        card_key: Chave interna do cartão (`"santander_aa"` ou `"itau_azul"`).
+        card_label: Rótulo amigável do cartão (`"Santander AA"` ou `"Itaú Azul"`).
+        now_utc: Instante de referência UTC opcional para cálculo de atraso.
+        stale_threshold_hours: Limite máximo de horas sem atualização (padrão `24.0`).
+
+    Returns:
+        Instância `PluggyItemHealth` classificada sem expor `itemId`.
+    """
+    ref_now = _parse_iso_utc(now_utc) or datetime.now(timezone.utc)
+    status_val = str(raw_item.get("status") or "").strip().upper()
+    raw_exec = raw_item.get("executionStatus")
+    exec_val = str(raw_exec).strip().upper() if raw_exec is not None and str(raw_exec).strip() else None
+
+    last_updated = _parse_iso_utc(raw_item.get("lastUpdatedAt"))
+    stale_hours: Optional[float] = None
+    if last_updated is not None:
+        delta_hours = (ref_now - last_updated).total_seconds() / 3600.0
+        stale_hours = round(max(0.0, delta_hours), 1)
+
+    if status_val in AUTH_ERROR_ITEM_STATUSES or (exec_val in AUTH_ERROR_EXECUTION_STATUSES):
+        return PluggyItemHealth(
+            card_key=card_key,
+            card_label=card_label,
+            status=status_val or "UNKNOWN",
+            execution_status=exec_val,
+            last_updated_at=last_updated,
+            stale_hours=stale_hours,
+            is_alert=True,
+            alert_reason="auth_error",
+        )
+
+    if (
+        not status_val
+        or status_val not in HEALTHY_ITEM_STATUSES
+        or (exec_val in ERROR_EXECUTION_STATUSES)
+    ):
+        return PluggyItemHealth(
+            card_key=card_key,
+            card_label=card_label,
+            status=status_val or "UNKNOWN",
+            execution_status=exec_val,
+            last_updated_at=last_updated,
+            stale_hours=stale_hours,
+            is_alert=True,
+            alert_reason="unavailable",
+        )
+
+    if last_updated is None:
+        return PluggyItemHealth(
+            card_key=card_key,
+            card_label=card_label,
+            status=status_val,
+            execution_status=exec_val,
+            last_updated_at=None,
+            stale_hours=None,
+            is_alert=True,
+            alert_reason="unavailable",
+        )
+
+    if stale_hours is not None and stale_hours > stale_threshold_hours:
+        return PluggyItemHealth(
+            card_key=card_key,
+            card_label=card_label,
+            status=status_val,
+            execution_status=exec_val,
+            last_updated_at=last_updated,
+            stale_hours=stale_hours,
+            is_alert=True,
+            alert_reason="stale",
+        )
+
+    return PluggyItemHealth(
+        card_key=card_key,
+        card_label=card_label,
+        status=status_val,
+        execution_status=exec_val,
+        last_updated_at=last_updated,
+        stale_hours=stale_hours,
+        is_alert=False,
+        alert_reason=None,
+    )
 
 
 class PluggySyncError(Exception):
@@ -302,6 +476,7 @@ class PluggyClient:
         params: Optional[dict[str, Any]] = None,
         json_body: Optional[dict[str, Any]] = None,
         authenticated: bool = True,
+        extra_redact: tuple[str, ...] = (),
     ) -> Any:
         """
         Executa uma requisição HTTP na API Pluggy com retry limitado para falhas
@@ -313,6 +488,8 @@ class PluggyClient:
             params: Parâmetros de query opcionais.
             json_body: Corpo JSON opcional para `POST`.
             authenticated: Quando verdadeiro, inclui o cabeçalho `X-API-KEY`.
+            extra_redact: Valores sensíveis adicionais (ex.: `item_id`) para mascarar
+                em logs e exceções desta chamada.
 
         Returns:
             Estrutura Python decodificada do JSON retornado pela API.
@@ -328,7 +505,8 @@ class PluggyClient:
             headers["X-API-KEY"] = self._api_key
 
         total_attempts = 1 + self._max_retries
-        safe_path = redact_secrets(path, self._secrets())
+        effective_secrets = (*self._secrets(), *(s for s in extra_redact if s))
+        safe_path = redact_secrets(path, effective_secrets)
 
         for attempt in range(1, total_attempts + 1):
             try:
@@ -340,7 +518,7 @@ class PluggyClient:
                     headers=headers,
                 )
             except httpx.HTTPError as exc:
-                safe_error = redact_secrets(str(exc), self._secrets())
+                safe_error = redact_secrets(str(exc), effective_secrets)
                 if attempt < total_attempts:
                     logger.warning(
                         "Erro transitório ao chamar %s %s (tentativa %d/%d): %s",
@@ -358,7 +536,7 @@ class PluggyClient:
                 ) from exc
 
             if response.status_code >= 400:
-                summary = extract_error_summary(response, self._secrets())
+                summary = extract_error_summary(response, effective_secrets)
                 if self._is_retryable_status(response.status_code) and attempt < total_attempts:
                     logger.warning(
                         "Resposta transitória da API Pluggy em %s %s (tentativa %d/%d): %s",
@@ -412,6 +590,29 @@ class PluggyClient:
             raise PluggySyncError("Resposta de POST /auth não contém 'apiKey' válido.")
         self._api_key = api_key.strip()
         return self._api_key
+
+    async def fetch_item(self, item_id: str) -> dict[str, Any]:
+        """
+        Consulta metadados operacionais de saúde de um item bancário (`GET /items/{item_id}`),
+        mascarando defensivamente o `item_id` em eventuais logs e exceções.
+
+        Args:
+            item_id: Identificador do item bancário conectado no Meu Pluggy.
+
+        Returns:
+            Dicionário JSON contendo campos como `status`, `executionStatus` e `lastUpdatedAt`.
+
+        Raises:
+            PluggySyncError: Quando a API retorna erro ou payload inesperado.
+        """
+        payload = await self._request_json(
+            "GET",
+            f"/items/{item_id}",
+            extra_redact=(item_id,),
+        )
+        if isinstance(payload, dict):
+            return payload
+        raise PluggySyncError("Resposta inesperada ao consultar saúde do item Pluggy.")
 
     async def fetch_credit_accounts(self, item_id: str) -> list[dict[str, Any]]:
         """
