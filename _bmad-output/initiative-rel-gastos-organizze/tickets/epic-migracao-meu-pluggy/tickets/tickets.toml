@@ -1,0 +1,62 @@
+# Breakdown do Épico 5 — Migração Organizze para Meu Pluggy
+# Fatiamento adotado verbatim do Chunky story slice map de prd-epic-migracao-meu-pluggy.md.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Ingestão Pluggy por banco, corte do Organizze e parcelas automáticas"
+description = "Substitui o Organizze pela sincronização Meu Pluggy (Santander AA e Itaú Azul, fatura atual e futuras) com corte limpo do schema, regras de parcelas por banco, de-para estático e fila pendente mais resumo estruturado consumidos pelas stories 2 e 3. Antes do deploy em produção, Bruno cadastra as variáveis PLUGGY_* no Railway e remove TOKEN_ORGANIZZE."
+verify = "Com respostas reais simuladas do Santander AA e Itaú Azul, a varredura descarta pagamentos e fantasmas, projeta e promove parcelas Santander sem duplicar, aloca parcelas futuras do Itaú por billForecastDate, cria itens novos como pendentes com de-para válido preservando revisados, registra resumo estruturado sem credenciais e roda com zero arquivos Organizze/spike no repo."
+covers = ["R1", "R2", "R3", "R4", "R5"]
+after = []
+hitl = true
+risk = "high"
+references = [
+  "prd — _bmad-output/initiative-rel-gastos-organizze/prd-epic-migracao-meu-pluggy/prd-epic-migracao-meu-pluggy.md, section Requirements (E05-FR-01..07, E05-FR-12) and Instrumentation (E05-M1)",
+  "prototype — _bmad-output/initiative-rel-gastos-organizze/prototype-plan-meu-pluggy-api/prototype-plan-meu-pluggy-api.md, section Outcome",
+  "architecture — _bmad-output/initiative-rel-gastos-organizze/arch-epic-migracao-meu-pluggy/arch-epic-migracao-meu-pluggy.md, section Invariants and decisions (AD-1, AD-2, AD-3, AD-4, AD-7), Data schema and migrations and Component and state flows"
+]
+notes = [
+  "High-risk check: após 7 dias em produção, conferir cycle_reconciliation contra os apps Santander AA e Itaú Azul (E05-KR-1) e auditar logs do Railway confirmando zero credenciais expostas e remoção de TOKEN_ORGANIZZE."
+]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Página web mobile-first de revisão, reclassificação e descarte"
+description = "Entrega o shell web mobile-first unificado (Revisão e Limites sem menções ao Organizze) protegido por X-API-Key em leitura e escrita, consumindo a fila pendente da story 1 para confirmar, reclassificar entre as 17 categorias ou ignorar em lote e gravar o status revisado consumido pela story 3."
+verify = "No celular (390px) e desktop (680px), / redireciona para /revisao, a fila só carrega com X-API-Key válida, estornos aparecem destacados em verde, Salvar tudo grava confirmações e descartes atomicamente e de forma idempotente preservando suggested_category, e /limites mantém leitura e salvamento das 17 categorias."
+covers = ["R6", "R7", "R8"]
+after = [1]
+hitl = false
+risk = "medium"
+references = [
+  "prd — _bmad-output/initiative-rel-gastos-organizze/prd-epic-migracao-meu-pluggy/prd-epic-migracao-meu-pluggy.md, section Requirements (E05-FR-09, E05-FR-10) and Instrumentation (E05-M2)",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-migracao-meu-pluggy/DESIGN.md",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-migracao-meu-pluggy/EXPERIENCE.md#information-architecture",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-migracao-meu-pluggy/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-migracao-meu-pluggy/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-migracao-meu-pluggy/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-migracao-meu-pluggy/EXPERIENCE.md#voice-and-tone",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-migracao-meu-pluggy/EXPERIENCE.md#accessibility-floor",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-migracao-meu-pluggy/mockups/key-revisao-e-limites.html",
+  "architecture — _bmad-output/initiative-rel-gastos-organizze/arch-epic-migracao-meu-pluggy/arch-epic-migracao-meu-pluggy.md, section Story seam contracts and Invariants and decisions (AD-1, AD-2, AD-4, AD-6)"
+]
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Motor de burn-rate com gate de revisão, abatimento de estornos e cadência 07h/22h"
+description = "Consome os lançamentos confirmados das stories 1 e 2 no cálculo de burn-rate em centavos assinados no ciclo dia 10 BRT (abatendo estornos e isolando webhooks), ajusta o cron para 07h e 22h BRT com envio resiliente no Telegram acoplando telegram=<ok|error> ao resumo da varredura e emite logs de conferência por cartão."
+verify = "Com compras confirmadas, estornos maiores que o gasto da categoria, itens pendentes/ignorados e um webhook legado no banco, o relatório das 22h BRT do dia 10 mantém o ciclo correto, inclui apenas confirmados com barra em 0% na categoria negativa, omite pendências no texto do Telegram e emite pluggy_sync_summary (com status Telegram) e cycle_reconciliation por cartão nos logs."
+covers = ["R9", "R10", "R11"]
+after = [1, 2]
+hitl = false
+risk = "medium"
+references = [
+  "prd — _bmad-output/initiative-rel-gastos-organizze/prd-epic-migracao-meu-pluggy/prd-epic-migracao-meu-pluggy.md, section Requirements (E05-FR-08, E05-FR-11) and Instrumentation (E05-M1, E05-M3)",
+  "architecture — _bmad-output/initiative-rel-gastos-organizze/arch-epic-migracao-meu-pluggy/arch-epic-migracao-meu-pluggy.md, section Story seam contracts, Component and state flows and Invariants and decisions (AD-1, AD-3, AD-5, AD-7)"
+]
+refine = true

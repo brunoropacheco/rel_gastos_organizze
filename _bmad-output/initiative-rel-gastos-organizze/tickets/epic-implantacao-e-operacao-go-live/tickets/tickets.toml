@@ -1,0 +1,47 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Deploy do Banco de Dados PostgreSQL no Railway"
+description = "Banco PostgreSQL provisionado em produção no Railway com conexão SSL (DATABASE_URL), rotina de backup e migrações Alembic aplicadas para Transaction e Limits."
+verify = "Banco PostgreSQL ativo no Railway com SSL e tabelas Transaction e Limits criadas via Alembic."
+covers = ["R4", "R5", "R7"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "4-1-deploy-do-banco-de-dados-postgresql-no-railway"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Deploy da API FastAPI no Railway via Docker"
+description = "Aplicação FastAPI publicada continuamente no Railway via Dockerfile, acessível via HTTPS com variáveis de ambiente configuradas e logs sem dados sensíveis."
+verify = "API online via HTTPS no Railway respondendo em / e /docs com variáveis de ambiente configuradas."
+covers = ["R1", "R2", "R5", "R6"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "4-2-deploy-da-api-fastapi-no-railway-via-docker"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Configuração do Atalho no iOS (Apple Wallet)"
+description = "Atalho (Shortcut) configurado no iOS para ler notificações de compra da Apple Wallet e enviar POST HTTPS autenticado por X-API-Key para a API em produção."
+verify = "Notificação de compra da Apple Wallet dispara POST HTTPS autenticado com valor, loja e data para a API do Railway."
+covers = ["R2", "R3"]
+after = []
+hitl = true
+risk = "low"
+v6_key = "4-3-configuracao-do-atalho-no-ios-apple-wallet"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Agendamento das Rotinas (CRON)"
+description = "Rotinas de sincronização com o Organizze e envio de relatório no Telegram agendadas automaticamente em produção (7h e 21h)."
+verify = "Agendador dispara sync do Organizze e notificação CallMeBot automaticamente nos horários configurados."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "4-4-agendamento-das-rotinas-cron"

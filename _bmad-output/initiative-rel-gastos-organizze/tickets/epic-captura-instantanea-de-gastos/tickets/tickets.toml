@@ -1,0 +1,23 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Configuração da Base e Tabela de Transações"
+description = "Projeto FastAPI configurado com conexão SSL segura ao PostgreSQL via SQLModel, migrações Alembic e entidade Transaction sem expor credenciais em logs."
+verify = "FastAPI inicia conectado ao PostgreSQL exigindo SSL com tabela Transaction criada e sem credenciais nos logs."
+covers = ["R3"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "1-1-configuracao-da-base-e-tabela-de-transacoes"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Criação do Webhook Autenticado (API iOS)"
+description = "Endpoint POST /api/webhooks/transactions autenticado por header X-API-Key que valida e persiste gastos enviados pela automação Apple Wallet do iOS."
+verify = "POST com X-API-Key válido persiste na tabela Transaction com HTTP 2xx; sem chave válida retorna 401 ou 403."
+covers = ["R1", "R2", "R3"]
+after = []
+hitl = false
+risk = "low"
+v6_key = "1-2-criacao-do-webhook-autenticado-api-ios"

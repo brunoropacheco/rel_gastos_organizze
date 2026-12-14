@@ -1,0 +1,48 @@
+# Breakdown do Épico 6 — Consulta e Edição Retroativa de Transações
+# Fatiamento adotado verbatim do Chunky story slice map de prd-epic-historico-transacoes.md.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Navegação em 3 abas e consulta filtrada de transações revisadas"
+description = "Evolui o shell web mobile-first compartilhado para 3 abas (Revisão, Transações, Limites) e entrega a tela /transacoes (SSR sem dados financeiros) apoiada por GET /api/transactions autenticado por X-API-Key, com filtros combináveis (nome, categoria, fatura YYYY-MM dinâmica com padrão inteligente BRT, cartão e status revisado) e paginação controlada."
+verify = "No celular (360px–430px) e desktop (680px), as 3 abas aparecem em linha única, /transacoes não embute dados no HTML SSR, GET /api/transactions exige X-API-Key, isola pendente e webhook, aplica padrão inteligente de fatura BRT, combina filtros em AND com paginação limit/offset sem totalizador monetário e exibe corretamente confirmadas, ignoradas, estornos e projetadas."
+covers = ["R1", "R2", "R3", "R4", "R5"]
+after = []
+hitl = false
+risk = "medium"
+references = [
+  "prd — _bmad-output/initiative-rel-gastos-organizze/prd-epic-historico-transacoes/prd-epic-historico-transacoes.md, section Requirements (E06-FR-01..04, E06-FR-08) and Rules, edge cases and failure modes",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/ux-epic-historico-transacoes.md",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/DESIGN.md",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/EXPERIENCE.md#information-architecture",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/EXPERIENCE.md#voice-and-tone",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/EXPERIENCE.md#accessibility-floor",
+  "architecture — _bmad-output/initiative-rel-gastos-organizze/arch-epic-historico-transacoes/arch-epic-historico-transacoes.md, section Story seam contracts, Data schema and migrations and Invariants and decisions (AD-1, AD-2, AD-3, AD-5, AD-7)"
+]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Edição retroativa inline de categoria e status com reflexo no burn-rate"
+description = "Entrega PATCH /api/transactions/{transaction_id} autenticado e os controles inline nos cards de /transacoes para alterar categoria entre as 17 chaves fixas e alternar status (confirmada ↔ ignorada), mantendo suggested_category imutável, emitindo log seguro transaction_retroactive_edit e comprovando reflexo imediato no burn-rate/Telegram e preservação frente a re-syncs do Meu Pluggy."
+verify = "Trocar categoria ou alternar confirmada <-> ignorada em /transacoes salva inline sem perder filtros nem scroll, rejeita pendente (409), webhook/inexistente (404) e campos extras (422), é idempotente em reenvios sem sobrescrever reviewed_at, preserva suggested_category, emite log seguro sem valores/segredos, reflete imediatamente no burn-rate (inclusive estornos negativos) e permanece intocado após re-sync e promoção in-place de parcelas Santander."
+covers = ["R5", "R6", "R7", "R8", "R9", "R10"]
+after = [1]
+hitl = false
+risk = "medium"
+references = [
+  "prd — _bmad-output/initiative-rel-gastos-organizze/prd-epic-historico-transacoes/prd-epic-historico-transacoes.md, section Requirements (E06-FR-05..08), Rules, edge cases and failure modes and Instrumentation (E06-M1, E06-M2)",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/ux-epic-historico-transacoes.md",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/DESIGN.md",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/EXPERIENCE.md#voice-and-tone",
+  "design — _bmad-output/initiative-rel-gastos-organizze/ux-epic-historico-transacoes/EXPERIENCE.md#accessibility-floor",
+  "architecture — _bmad-output/initiative-rel-gastos-organizze/arch-epic-historico-transacoes/arch-epic-historico-transacoes.md, section Story seam contracts, Component and state flows, Invariants and decisions (AD-4, AD-6, AD-7) and Security, telemetry and verification plan"
+]
+refine = true

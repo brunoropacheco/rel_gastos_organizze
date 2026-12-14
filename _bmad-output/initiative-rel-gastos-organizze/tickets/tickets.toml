@@ -1,0 +1,50 @@
+[[epic]]
+id = 1
+slug = "epic-captura-instantanea-de-gastos"
+title = "Captura Instantânea de Gastos (O Shadow Hook)"
+description = "O usuário consegue registrar seus gastos instantaneamente pelo Apple Wallet para não perder o controle do dinheiro em tempo real."
+covers = ["R1", "R3", "R8"]
+
+[[epic]]
+id = 2
+slug = "epic-sincronizacao-e-conciliacao-com-o-organizze"
+title = "Sincronização e Conciliação com o Organizze"
+description = "O sistema integra de forma inteligente seus gastos instantâneos com a consolidação oficial no Organizze, garantindo que não haja duplicidade de valores nas suas finanças."
+covers = ["R2", "R4"]
+
+[[epic]]
+id = 3
+slug = "epic-inteligencia-financeira-e-relatorio-matinal"
+title = "Inteligência Financeira e Relatório Matinal (O Navigator)"
+description = "O usuário recebe diariamente no Telegram uma análise preditiva mostrando quanto ainda pode gastar por dia, garantindo o alcance das metas."
+covers = ["R5", "R6", "R7", "R9"]
+
+[[epic]]
+id = 4
+slug = "epic-implantacao-e-operacao-go-live"
+title = "Implantação e Operação (Go-Live)"
+description = "O sistema é colocado em produção no Railway, conectando o banco de dados, a API e o Atalho do iOS para uso no mundo real."
+covers = ["R10", "R11", "R12", "R13", "R14", "R15", "R16"]
+
+[[epic]]
+id = 5
+slug = "epic-migracao-meu-pluggy"
+title = "Migração Organizze para Meu Pluggy"
+description = "O sistema substitui integralmente o Organizze pela API do Meu Pluggy nos cartões Santander AA e Itaú Azul com varredura horária silenciosa (:30), ciclos completos com Telegram 2x/dia (07h e 22h BRT), projeção/reconciliação de parcelas por banco, revisão mobile-first com disparo sob demanda no Telegram e abatimento real de estornos."
+covers = ["R17"]
+
+[[epic]]
+id = 6
+slug = "epic-historico-transacoes"
+title = "Consulta e Edição Retroativa de Transações"
+description = "O usuário consulta transações revisadas dos cartões Santander AA e Itaú Azul na 3ª aba /transacoes com filtros combináveis (nome, categoria, fatura, cartão e status revisado) e corrige retroativamente categoria ou status (confirmada ↔ ignorada) com reflexo imediato no burn-rate e proteção frente a re-syncs."
+covers = ["R18"]
+after = [{ epic = 5, needs = "schema Pluggy (9b7d2e4c1a80), shell web mobile-first compartilhado (/revisao e /limites), auth X-API-Key, sync_service imutável pós-revisão e motor de burn-rate assinado em BRT" }]
+
+[[epic]]
+id = 7
+slug = "epic-virada-ciclo-e-resiliencia-pluggy"
+title = "Virada de Ciclo, Visão Dupla e Resiliência Pluggy"
+description = "O sistema blinda a virada mensal do ciclo financeiro com corte real do dia 8 em BRT, reconciliação de prev_cycle_month e projeção antecipada resiliente no Santander AA, entrega visão dupla empilhada em 1 mensagem segura no Telegram nos dias 9 e 10 com selo de fatura em /revisao, monitora proativamente a saúde dos itens Pluggy e elimina vazamentos em logs HTTP."
+covers = ["R19"]
+after = [{ epic = 6, needs = "base operacional consolidada de E05/E06 (sync_service Pluggy, burn-rate assinado em BRT, shell web de 3 abas em web_shell.py, disparo Telegram 07h/22h e sob demanda com _report_lock, e schema 9b7d2e4c1a80)" }]

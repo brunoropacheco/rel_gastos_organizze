@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Protótipo Interativo — Revisão de Categorias &amp; Limites (E05)</title>
+<style>
+  /*
+   * Governing contracts:
+   * - DESIGN.md: colors, typography, rounded, spacing, components
+   * - EXPERIENCE.md: #information-architecture, #key-flows, #state-patterns, #component-patterns, #voice-and-tone, #accessibility-floor
+   * Spines win on conflict.
+   */
+  :root {
+    --bg-canvas: #0F172A;
+    --surface-card: #1E293B;
+    --surface-inset: #141E33;
+    --surface-muted: #172033;
+    --border-default: #334155;
+    --border-subtle: #263245;
+    --ink-primary: #F8FAFC;
+    --ink-secondary: #94A3B8;
+    --ink-on-accent: #0F172A;
+    --accent-primary: #38BDF8;
+    --accent-hover: #0284C7;
+    --accent-tint: #132B3E;
+    --success-text: #4ADE80;
+    --success-bg: #112B25;
+    --warning-text: #FBBF24;
+    --warning-bg: #2A2315;
+    --danger-text: #F87171;
+    --danger-bg: #2D1821;
+    --card-santander-bg: #2D1720;
+    --card-santander-text: #FCA5A5;
+    --card-itau-bg: #14243D;
+    --card-itau-text: #7DD3FC;
+
+    --rounded-sm: 6px;
+    --rounded-md: 10px;
+    --rounded-lg: 14px;
+    --rounded-full: 9999px;
+
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 20px;
+    --sp-6: 24px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #070D19;
+    color: var(--ink-primary);
+    min-height: 100vh;
+    padding: 16px 12px 48px;
+    line-height: 1.45;
+  }
+
+  /* Prototype preview toolbar (outside app surface) */
+  .proto-toolbar {
+    max-width: 720px;
+    margin: 0 auto 16px;
+    background: #111827;
+    border: 1px dashed var(--border-default);
+    border-radius: var(--rounded-md);
+    padding: 10px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.8rem;
+  }
+  .proto-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .proto-label {
+    color: var(--ink-secondary);
+    font-weight: 600;
+    margin-right: 2px;
+  }
+  .proto-btn {
+    background: var(--surface-inset);
+    color: var(--ink-secondary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--rounded-sm);
+    padding: 5px 9px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .proto-btn:hover { color: var(--ink-primary); border-color: var(--ink-secondary); }
+  .proto-btn.active {
+    background: var(--accent-tint);
+    color: var(--accent-primary);
+    border-color: var(--accent-primary);
+  }
+
+  /* Simulated device stage */
+  .device-frame {
+    margin: 0 auto;
+    width: 100%;
+    max-width: 390px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-default);
+    border-radius: 24px;
+    overflow: hidden;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    min-height: 760px;
+    max-height: 840px;
+    position: relative;
+    transition: max-width 0.2s ease, border-radius 0.2s ease;
+  }
+  .device-frame.desktop {
+    max-width: 680px;
+    border-radius: var(--rounded-lg);
+    min-height: 720px;
+    max-height: none;
+  }
+
+  /* Shared top nav bar */
+  .top-nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: var(--surface-card);
+    border-bottom: 1px solid var(--border-default);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+  .nav-tab {
+    min-height: 50px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--ink-secondary);
+    font-size: 0.94rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .nav-tab.active {
+    background: var(--accent-tint);
+    color: var(--accent-primary);
+    border-bottom-color: var(--accent-primary);
+  }
+  .nav-badge {
+    background: var(--accent-primary);
+    color: var(--ink-on-accent);
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: var(--rounded-full);
+    font-variant-numeric: tabular-nums;
+  }
+  .nav-badge.hidden { display: none; }
+
+  /* Scrollable main surface */
+  .screen-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--sp-4);
+    padding-bottom: 24px;
+  }
+  .screen-header {
+    margin-bottom: var(--sp-4);
+  }
+  .screen-header h1 {
+    font-size: 1.3rem;
+    font-weight: 700;
+    line-height: 1.25;
+    margin-bottom: 4px;
+  }
+  .screen-header p {
+    font-size: 0.88rem;
+    color: var(--ink-secondary);
+  }
+
+  /* Feedback banners */
+  .feedback-banner {
+    display: none;
+    padding: 12px;
+    border-radius: var(--rounded-md);
+    font-size: 0.88rem;
+    font-weight: 500;
+    margin-bottom: var(--sp-3);
+    border: 1px solid transparent;
+  }
+  .feedback-banner.success {
+    display: block;
+    background: var(--success-bg);
+    color: var(--success-text);
+    border-color: var(--success-text);
+  }
+  .feedback-banner.error {
+    display: block;
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    border-color: var(--danger-text);
+  }
+
+  /* Transaction cards (Revisão) */
+  .tx-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .tx-card {
+    background: var(--surface-inset);
+    border: 1px solid var(--border-default);
+    border-radius: var(--rounded-md);
+    padding: var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: opacity 0.15s, border-color 0.15s;
+  }
+  .tx-card.modified {
+    border-color: var(--warning-text);
+  }
+  .tx-card.ignored {
+    opacity: 0.55;
+    border-color: var(--danger-text);
+  }
+  .tx-card.ignored .tx-desc,
+  .tx-card.ignored .tx-amount {
+    text-decoration: line-through;
+  }
+
+  .tx-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .tx-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .pill {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: var(--rounded-full);
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .pill-santander { background: var(--card-santander-bg); color: var(--card-santander-text); }
+  .pill-itau { background: var(--card-itau-bg); color: var(--card-itau-text); }
+  .pill-installment {
+    background: var(--surface-card);
+    color: var(--ink-secondary);
+    border: 1px solid var(--border-subtle);
+    font-variant-numeric: tabular-nums;
+  }
+  .pill-refund { background: var(--success-bg); color: var(--success-text); }
+  .pill-modified { background: var(--warning-bg); color: var(--warning-text); }
+  .tx-date {
+    font-size: 0.78rem;
+    color: var(--ink-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .tx-amount {
+    font-size: 1.05rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .tx-amount.refund { color: var(--success-text); }
+
+  .tx-desc {
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: var(--ink-primary);
+    word-break: break-word;
+  }
+
+  .tx-controls {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .cat-select {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    background: var(--bg-canvas);
+    color: var(--ink-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--rounded-sm);
+    padding: 8px 10px;
+    font-size: 16px; /* Prevents iOS Safari auto-zoom */
+    font-weight: 500;
+    outline: none;
+  }
+  .cat-select:focus {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+  }
+  .cat-select:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .btn-ignore {
+    min-height: 44px;
+    min-width: 82px;
+    padding: 0 12px;
+    background: var(--surface-muted);
+    color: var(--ink-secondary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--rounded-sm);
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.15s;
+  }
+  .btn-ignore:hover { color: var(--ink-primary); border-color: var(--ink-secondary); }
+  .btn-ignore.is-ignored {
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    border-color: var(--danger-text);
+  }
+
+  /* Empty state */
+  .empty-state {
+    background: var(--surface-inset);
+    border: 1px solid var(--border-default);
+    border-radius: var(--rounded-md);
+    padding: 36px 20px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .empty-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: var(--rounded-full);
+    background: var(--success-bg);
+    color: var(--success-text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .empty-state h2 { font-size: 1.08rem; font-weight: 700; }
+  .empty-state p { font-size: 0.88rem; color: var(--ink-secondary); max-width: 280px; }
+  .link-btn {
+    margin-top: 6px;
+    background: transparent;
+    border: 1px solid var(--border-default);
+    color: var(--accent-primary);
+    border-radius: var(--rounded-sm);
+    padding: 10px 16px;
+    min-height: 44px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* Loading skeletons */
+  .skeleton-card {
+    background: var(--surface-inset);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--rounded-md);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .skel-line {
+    height: 14px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, var(--surface-card) 25%, #26354d 50%, var(--surface-card) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.4s infinite;
+  }
+  .skel-line.short { width: 42%; height: 12px; }
+  .skel-line.med { width: 72%; }
+  .skel-line.tall { height: 42px; width: 100%; }
+  @keyframes shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+
+  /* Limits rows */
+  .total-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--sp-4);
+    background: var(--accent-tint);
+    border: 1px solid var(--accent-primary);
+    border-radius: var(--rounded-md);
+    margin-bottom: var(--sp-4);
+  }
+  .total-label { font-size: 0.95rem; font-weight: 600; }
+  .total-value {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--accent-primary);
+    font-variant-numeric: tabular-nums;
+  }
+  .limits-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .limit-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--surface-inset);
+    border: 1px solid var(--border-default);
+    border-radius: var(--rounded-md);
+  }
+  .limit-row.invalid { border-color: var(--danger-text); }
+  .limit-label {
+    font-size: 0.9rem;
+    font-weight: 500;
+    word-break: break-word;
+    flex: 1;
+  }
+  .limit-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .currency-prefix {
+    color: var(--ink-secondary);
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+  .limit-input {
+    width: 118px;
+    min-height: 44px;
+    background: var(--bg-canvas);
+    color: var(--ink-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--rounded-sm);
+    padding: 8px 10px;
+    font-size: 16px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+  }
+  .limit-input:focus {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+  }
+
+  /* Shared sticky action footer */
+  .sticky-footer {
+    background: var(--surface-card);
+    border-top: 1px solid var(--border-default);
+    padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+    z-index: 20;
+  }
+  .sticky-footer.hidden { display: none; }
+
+  .key-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .key-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    color: var(--ink-secondary);
+  }
+  .remember-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    color: var(--ink-secondary);
+  }
+  .key-input {
+    width: 100%;
+    min-height: 44px;
+    background: var(--bg-canvas);
+    color: var(--ink-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--rounded-sm);
+    padding: 8px 12px;
+    font-size: 16px;
+    outline: none;
+  }
+  .key-input:focus { border-color: var(--accent-primary); }
+  .key-input.invalid { border-color: var(--danger-text); }
+
+  .footer-summary-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.84rem;
+    color: var(--ink-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .footer-summary-row strong { color: var(--ink-primary); }
+
+  .btn-primary {
+    width: 100%;
+    min-height: 48px;
+    background: var(--accent-primary);
+    color: var(--ink-on-accent);
+    border: none;
+    border-radius: var(--rounded-md);
+    font-size: 1rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s, opacity 0.15s;
+  }
+  .btn-primary:hover { background: var(--accent-hover); color: #fff; }
+  .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+</style>
+</head>
+<body>
+
+  <!-- Interactive Prototype Controls -->
+  <div class="proto-toolbar" aria-label="Controles do protótipo">
+    <div class="proto-group">
+      <span class="proto-label">Estado:</span>
+      <button class="proto-btn active" data-state="normal">Normal</button>
+      <button class="proto-btn" data-state="empty">Fila vazia</button>
+      <button class="proto-btn" data-state="loading">Carregando</button>
+      <button class="proto-btn" data-state="error401">Erro 401</button>
+      <button class="proto-btn" data-state="offline">Sem conexão</button>
+    </div>
+    <div class="proto-group">
+      <span class="proto-label">Tela:</span>
+      <button class="proto-btn active" data-viewport="mobile">Celular (390px)</button>
+      <button class="proto-btn" data-viewport="desktop">Desktop (680px)</button>
+    </div>
+  </div>
+
+  <!-- App Device Frame -->
+  <div id="device-frame" class="device-frame">
+    <nav class="top-nav" aria-label="Navegação principal">
+      <button id="tab-revisao" class="nav-tab active" type="button">
+        <span>Revisão</span>
+        <span id="pending-badge" class="nav-badge">6</span>
+      </button>
+      <button id="tab-limites" class="nav-tab" type="button">
+        <span>Limites</span>
+      </button>
+    </nav>
+
+    <main id="screen-body" class="screen-body"></main>
+
+    <footer id="sticky-footer" class="sticky-footer">
+      <div class="key-row">
+        <div class="key-top">
+          <label for="api-key-input">Chave de acesso</label>
+          <label class="remember-label">
+            <input type="checkbox" id="remember-key" checked>
+            Lembrar neste aparelho
+          </label>
+        </div>
+        <input id="api-key-input" class="key-input" type="password" value="demo-api-key-bruno" placeholder="Informe sua chave de acesso">
+      </div>
+      <div id="footer-summary" class="footer-summary-row"></div>
+      <button id="primary-save-btn" class="btn-primary" type="button">Salvar tudo</button>
+    </footer>
+  </div>
+
+<script>
+  const CATEGORIES = [
+    "alimentacao_casa",
+    "anuidade",
+    "assinaturas",
+    "beleza",
+    "casa",
+    "compras",
+    "delivery",
+    "diversao-comida",
+    "diversao-lazer",
+    "educacao",
+    "esporte",
+    "marketing",
+    "outros",
+    "saude",
+    "seguro_carro",
+    "transp(ub+gas+vel+ccr)",
+    "viagem"
+  ];
+
+  const INITIAL_LIMITS = {
+    "alimentacao_casa": 120000,
+    "anuidade": 23600,
+    "assinaturas": 44600,
+    "beleza": 20000,
+    "casa": 250000,
+    "compras": 108700,
+    "delivery": 75000,
+    "diversao-comida": 130000,
+    "diversao-lazer": 100000,
+    "educacao": 261500,
+    "esporte": 0,
+    "marketing": 79900,
+    "outros": 5000,
+    "saude": 70000,
+    "seguro_carro": 40700,
+    "transp(ub+gas+vel+ccr)": 190000,
+    "viagem": 260000
+  };
+
+  function makeSampleTransactions() {
+    return [
+      { id: "tx-1", date: "03/12", card: "Santander AA", cardType: "santander", desc: "DL *UberRides Sao Paulo", amountCents: 3490, installment: null, suggested: "transp(ub+gas+vel+ccr)", selected: "transp(ub+gas+vel+ccr)", ignored: false },
+      { id: "tx-2", date: "03/12", card: "Santander AA", cardType: "santander", desc: "99Food *61.519.845 JOA", amountCents: 6850, installment: null, suggested: "delivery", selected: "delivery", ignored: false },
+      { id: "tx-3", date: "02/12", card: "Santander AA", cardType: "santander", desc: "EBN *BOOKING COM", amountCents: -149000, installment: null, suggested: "viagem", selected: "viagem", ignored: false },
+      { id: "tx-4", date: "02/12", card: "Itaú Azul", cardType: "itau", desc: "LEROY MERLIN NITEROI", amountCents: 28559, installment: "4/4", suggested: "casa", selected: "casa", ignored: false },
+      { id: "tx-5", date: "01/12", card: "Santander AA", cardType: "santander", desc: "MERCADO QZ NITEROI", amountCents: 18420, installment: null, suggested: "alimentacao_casa", selected: "alimentacao_casa", ignored: false },
+      { id: "tx-6", date: "01/12", card: "Itaú Azul", cardType: "itau", desc: "IOF DESPESA NO EXTERIOR", amountCents: 1890, installment: null, suggested: "outros", selected: "outros", ignored: false }
+    ];
+  }
+
+  let activeTab = "revisao";
+  let previewState = "normal";
+  let transactions = makeSampleTransactions();
+  let limits = { ...INITIAL_LIMITS };
+  let banner = null; // { type: 'success'|'error', text: string }
+  let isSaving = false;
+
+  const screenBody = document.getElementById("screen-body");
+  const stickyFooter = document.getElementById("sticky-footer");
+  const footerSummary = document.getElementById("footer-summary");
+  const primarySaveBtn = document.getElementById("primary-save-btn");
+  const apiKeyInput = document.getElementById("api-key-input");
+  const pendingBadge = document.getElementById("pending-badge");
+  const tabRevisao = document.getElementById("tab-revisao");
+  const tabLimites = document.getElementById("tab-limites");
+  const deviceFrame = document.getElementById("device-frame");
+
+  function formatBRL(cents) {
+    const neg = cents < 0;
+    const val = (Math.abs(cents) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+    return neg ? `-${val}` : val;
+  }
+
+  function updateBadge() {
+    const count = previewState === "empty" ? 0 : transactions.length;
+    pendingBadge.textContent = String(count);
+    pendingBadge.classList.toggle("hidden", count === 0);
+  }
+
+  function renderFeedback() {
+    if (!banner) return "";
+    return `<div class="feedback-banner ${banner.type}" role="alert">${banner.text}</div>`;
+  }
+
+  function renderSkeletons() {
+    return Array.from({ length: 4 }).map(() => `
+      <div class="skeleton-card">
+        <div class="skel-line short"></div>
+        <div class="skel-line med"></div>
+        <div class="skel-line tall"></div>
+      </div>
+    `).join("");
+  }
+
+  function renderRevisao() {
+    const showEmpty = previewState === "empty" || (previewState !== "loading" && transactions.length === 0);
+    let content = `
+      <div class="screen-header">
+        <h1>Revisão de Gastos</h1>
+        <p>Ajuste apenas o que precisar e toque em <strong>Salvar tudo</strong> no final.</p>
+      </div>
+      ${renderFeedback()}
+    `;
+
+    if (previewState === "loading") {
+      content += `<div class="tx-list">${renderSkeletons()}</div>`;
+      stickyFooter.classList.remove("hidden");
+      footerSummary.innerHTML = `<span>Carregando fila...</span>`;
+      primarySaveBtn.textContent = "Carregando...";
+      primarySaveBtn.disabled = true;
+    } else if (showEmpty) {
+      content += `
+        <div class="empty-state">
+          <div class="empty-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <h2>Tudo revisado por hoje.</h2>
+          <p>Os próximos gastos aparecem aqui após a varredura das 07h ou 22h.</p>
+          <button type="button" class="link-btn" id="go-limites-empty">Ver Limites</button>
+        </div>
+      `;
+      stickyFooter.classList.add("hidden");
+    } else {
+      const cardsHtml = transactions.map((tx) => {
+        const isRefund = tx.amountCents < 0;
+        const isModified = !tx.ignored && tx.selected !== tx.suggested;
+        const cardClass = tx.ignored ? "tx-card ignored" : (isModified ? "tx-card modified" : "tx-card");
+        const optionsHtml = CATEGORIES.map((cat) =>
+          `<option value="${cat}" ${tx.selected === cat ? "selected" : ""}>${cat}</option>`
+        ).join("");
+        return `
+          <article class="${cardClass}" data-id="${tx.id}">
+            <div class="tx-meta-row">
+              <div class="tx-pills">
+                <span class="pill ${tx.cardType === "santander" ? "pill-santander" : "pill-itau"}">${tx.card}</span>
+                <span class="tx-date">${tx.date}</span>
+                ${tx.installment ? `<span class="pill pill-installment">${tx.installment}</span>` : ""}
+                ${isRefund ? `<span class="pill pill-refund">Estorno</span>` : ""}
+                ${isModified ? `<span class="pill pill-modified">Alterada</span>` : ""}
+              </div>
+              <span class="tx-amount ${isRefund ? "refund" : ""}">${formatBRL(tx.amountCents)}</span>
+            </div>
+            <div class="tx-desc">${tx.desc}</div>
+            <div class="tx-controls">
+              <select class="cat-select" data-select-id="${tx.id}" aria-label="Categoria para ${tx.desc}" ${tx.ignored ? "disabled" : ""}>
+                ${optionsHtml}
+              </select>
+              <button type="button" class="btn-ignore ${tx.ignored ? "is-ignored" : ""}" data-ignore-id="${tx.id}">
+                ${tx.ignored ? "Desfazer" : "Ignorar"}
+              </button>
+            </div>
+          </article>
+        `;
+      }).join("");
+
+      content += `<div class="tx-list">${cardsHtml}</div>`;
+      stickyFooter.classList.remove("hidden");
+
+      const toConfirm = transactions.filter((t) => !t.ignored).length;
+      const toIgnore = transactions.filter((t) => t.ignored).length;
+      const netCents = transactions.filter((t) => !t.ignored).reduce((acc, t) => acc + t.amountCents, 0);
+      footerSummary.innerHTML = `
+        <span><strong>${toConfirm} confirmar</strong>${toIgnore ? ` · ${toIgnore} ignorar` : ""}</span>
+        <span>Líquido: <strong>${formatBRL(netCents)}</strong></span>
+      `;
+      primarySaveBtn.textContent = isSaving ? "Salvando..." : "Salvar tudo";
+      primarySaveBtn.disabled = isSaving;
+    }
+
+    screenBody.innerHTML = content;
+
+    const emptyBtn = document.getElementById("go-limites-empty");
+    if (emptyBtn) {
+      emptyBtn.addEventListener("click", () => switchTab("limites"));
+    }
+
+    screenBody.querySelectorAll("[data-select-id]").forEach((sel) => {
+      sel.addEventListener("change", (e) => {
+        const tx = transactions.find((t) => t.id === e.target.dataset.selectId);
+        if (tx) {
+          tx.selected = e.target.value;
+          render();
+        }
+      });
+    });
+
+    screenBody.querySelectorAll("[data-ignore-id]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const tx = transactions.find((t) => t.id === e.target.dataset.ignoreId);
+        if (tx) {
+          tx.ignored = !tx.ignored;
+          render();
+        }
+      });
+    });
+  }
+
+  function renderLimites() {
+    let content = `
+      <div class="screen-header">
+        <h1>Limites Mensais</h1>
+        <p>Ajuste os tetos por categoria. A soma total atualiza automaticamente.</p>
+      </div>
+      ${renderFeedback()}
+    `;
+
+    if (previewState === "loading") {
+      content += `<div class="limits-list">${renderSkeletons()}</div>`;
+      stickyFooter.classList.remove("hidden");
+      footerSummary.innerHTML = `<span>Carregando limites...</span>`;
+      primarySaveBtn.textContent = "Carregando...";
+      primarySaveBtn.disabled = true;
+    } else {
+      const totalCents = Object.values(limits).reduce((a, b) => a + b, 0);
+      const rowsHtml = CATEGORIES.map((cat) => `
+        <div class="limit-row">
+          <label class="limit-label" for="lim-${cat}">${cat}</label>
+          <div class="limit-input-wrap">
+            <span class="currency-prefix">R$</span>
+            <input class="limit-input" id="lim-${cat}" data-limit-cat="${cat}" type="number" inputmode="decimal" step="0.01" min="0" value="${(limits[cat] / 100).toFixed(2)}">
+          </div>
+        </div>
+      `).join("");
+
+      content += `
+        <div class="total-box">
+          <span class="total-label">Soma Total Mensal</span>
+          <span id="limits-total-val" class="total-value">${formatBRL(totalCents)}</span>
+        </div>
+        <div class="limits-list">${rowsHtml}</div>
+      `;
+
+      stickyFooter.classList.remove("hidden");
+      footerSummary.innerHTML = `
+        <span>17 categorias</span>
+        <span>Total: <strong id="footer-total-val">${formatBRL(totalCents)}</strong></span>
+      `;
+      primarySaveBtn.textContent = isSaving ? "Salvando..." : "Salvar limites";
+      primarySaveBtn.disabled = isSaving;
+    }
+
+    screenBody.innerHTML = content;
+
+    screenBody.querySelectorAll("[data-limit-cat]").forEach((inp) => {
+      inp.addEventListener("input", (e) => {
+        const cat = e.target.dataset.limitCat;
+        const parsed = parseFloat(String(e.target.value).replace(",", "."));
+        limits[cat] = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) : 0;
+        const newTotal = Object.values(limits).reduce((a, b) => a + b, 0);
+        const topEl = document.getElementById("limits-total-val");
+        const footEl = document.getElementById("footer-total-val");
+        if (topEl) topEl.textContent = formatBRL(newTotal);
+        if (footEl) footEl.textContent = formatBRL(newTotal);
+      });
+    });
+  }
+
+  function render() {
+    tabRevisao.classList.toggle("active", activeTab === "revisao");
+    tabLimites.classList.toggle("active", activeTab === "limites");
+    apiKeyInput.classList.toggle("invalid", previewState === "error401");
+    updateBadge();
+    if (activeTab === "revisao") {
+      renderRevisao();
+    } else {
+      renderLimites();
+    }
+  }
+
+  function switchTab(tab) {
+    activeTab = tab;
+    if (previewState === "normal") banner = null;
+    render();
+  }
+
+  tabRevisao.addEventListener("click", () => switchTab("revisao"));
+  tabLimites.addEventListener("click", () => switchTab("limites"));
+
+  primarySaveBtn.addEventListener("click", () => {
+    const key = apiKeyInput.value.trim();
+    if (!key || previewState === "error401") {
+      banner = { type: "error", text: "Chave de acesso inválida. Verifique e tente novamente." };
+      apiKeyInput.classList.add("invalid");
+      apiKeyInput.focus();
+      render();
+      return;
+    }
+    if (previewState === "offline") {
+      banner = { type: "error", text: "Sem conexão com o servidor. Suas alterações continuam aqui — toque para tentar novamente." };
+      render();
+      return;
+    }
+
+    isSaving = true;
+    banner = null;
+    render();
+
+    setTimeout(() => {
+      isSaving = false;
+      if (activeTab === "revisao") {
+        const confirmed = transactions.filter((t) => !t.ignored).length;
+        const ignored = transactions.filter((t) => t.ignored).length;
+        const total = transactions.length;
+        transactions = [];
+        banner = { type: "success", text: `${total} lançamentos salvos (${confirmed} confirmados${ignored ? `, ${ignored} ignorado` : ""}).` };
+      } else {
+        banner = { type: "success", text: "Limites salvos com sucesso!" };
+      }
+      render();
+    }, 450);
+  });
+
+  // Preview state toolbar controls
+  document.querySelectorAll("[data-state]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-state]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      previewState = btn.dataset.state;
+      if (previewState === "normal") {
+        transactions = makeSampleTransactions();
+        banner = null;
+      } else if (previewState === "empty") {
+        banner = null;
+      } else if (previewState === "loading") {
+        banner = null;
+      } else if (previewState === "error401") {
+        if (transactions.length === 0) transactions = makeSampleTransactions();
+        banner = { type: "error", text: "Chave de acesso inválida. Verifique e tente novamente." };
+      } else if (previewState === "offline") {
+        if (transactions.length === 0) transactions = makeSampleTransactions();
+        banner = { type: "error", text: "Sem conexão com o servidor. Suas alterações continuam aqui — toque para tentar novamente." };
+      }
+      render();
+    });
+  });
+
+  document.querySelectorAll("[data-viewport]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-viewport]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      deviceFrame.classList.toggle("desktop", btn.dataset.viewport === "desktop");
+    });
+  });
+
+  render();
+</script>
+</body>
+</html>
